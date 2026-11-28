@@ -218,6 +218,10 @@ Generate an app key on your local machine first:
 ```bash
 php artisan key:generate --show
 # copy the output: base64:xxxxxxxx...
+
+# No PHP installed locally? Either of these works too (prefix the output with "base64:"):
+openssl rand -base64 32                                   # Git Bash / Linux / macOS
+$b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)   # PowerShell
 ```
 
 Then open **Environment** in the app and paste the following, replacing the placeholders:
