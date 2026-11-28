@@ -6,6 +6,7 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\EiaApplicationController;
 use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\ProfileController;
 use App\Http\Middleware\EnsureRole;
 use Illuminate\Support\Facades\Route;
 
@@ -22,6 +23,14 @@ Route::middleware('auth')->group(function () {
     Route::get('/dashboard', DashboardController::class)->name('dashboard');
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 
+    // Applicant profile setup right after registration & ongoing profile editing
+    Route::middleware(EnsureRole::class.':user')->group(function () {
+        Route::get('/profile/setup', [ProfileController::class, 'setup'])->name('profile.setup');
+        Route::post('/profile/setup', [ProfileController::class, 'storeSetup'])->name('profile.setup.store');
+        Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
+        Route::put('/profile', [ProfileController::class, 'update'])->name('profile.update');
+    });
+
     // Applicant-only application list, creation, and phase resubmission
     Route::middleware(EnsureRole::class.':user')->prefix('applications')->name('applications.')->group(function () {
         Route::get('/', [EiaApplicationController::class, 'index'])->name('index');
@@ -35,7 +44,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/{application}', [ApplicationWorkflowController::class, 'show'])->name('show');
 
         Route::get('/{application}/files/{type}/{id?}', ApplicationFileController::class)
-            ->where('type', 'stamp|signature|document|disclosure|technical-review|certificate|review')
+            ->where('type', 'stamp|signature|document|disclosure|disclosure-document|disclosure-evidence|pre-approval|payment-receipt|technical-report|technical-review|certificate|review')
             ->whereNumber('id')
             ->name('file');
     });

@@ -16,6 +16,7 @@
         'draft' => 'bg-slate-100 text-slate-600',
         'pending_review' => 'bg-amber-50 text-amber-700',
         'declined' => 'bg-red-50 text-red-600',
+        'awaiting_pre_approval' => 'bg-indigo-50 text-indigo-700',
         'awaiting_upload' => 'bg-sky-50 text-sky-700',
         'approved' => 'bg-brand-50 text-brand-700',
     ];
@@ -46,6 +47,8 @@
         fn ($value) => $value !== null
     ));
 
+    $fileKind = fn (?string $path) => in_array(strtolower(pathinfo((string) $path, PATHINFO_EXTENSION)), ['png', 'jpg', 'jpeg'], true) ? 'png' : 'pdf';
+
     $details = [
         'Project' => [
             ['Project title', $application->title],
@@ -64,9 +67,9 @@
             ['Project site address', $application->project_address, true, true],
         ],
         'EIA consultant' => [
-            ['Name', $application->consultant_name],
-            ['Phone', $application->consultant_phone],
-            ['Address', $application->consultant_address, true],
+            ['Name', $application->applicant_name],
+            ['Phone', $application->applicant_phone],
+            ['Address', $application->applicant_address, true],
         ],
     ];
 
@@ -81,14 +84,71 @@
         $appFiles[] = ['label' => $doc->documentType->name ?? 'Document', 'name' => $doc->original_name, 'url' => $file('document', $doc->id), 'kind' => 'pdf'];
     }
 
+    $disclosureFiles = [];
+    foreach ($application->disclosures as $d) {
+        $docPath = $d->disclosure_document ?: $d->disclosure_letter;
+        if ($docPath) {
+            $disclosureFiles[] = [
+                'label' => 'Disclosure document',
+                'name' => basename($docPath),
+                'url' => $file('disclosure-document', $d->id),
+                'kind' => $fileKind($docPath),
+            ];
+        }
+        foreach ($d->evidences as $ev) {
+            $disclosureFiles[] = [
+                'label' => 'Evidence of disclosure',
+                'name' => $ev->original_name ?: basename($ev->file_path),
+                'url' => $file('disclosure-evidence', $ev->id),
+                'kind' => $fileKind($ev->file_path),
+                'status' => $ev->status,
+            ];
+        }
+    }
+
+    $technicalReviewFiles = [];
+    foreach ($application->technicalReviews as $t) {
+        if ($t->pre_approval_document) {
+            $technicalReviewFiles[] = [
+                'label' => 'Pre-approval document',
+                'name' => basename($t->pre_approval_document),
+                'url' => $file('pre-approval', $t->id),
+                'kind' => $fileKind($t->pre_approval_document),
+            ];
+        }
+        if ($t->payment_receipt) {
+            $technicalReviewFiles[] = [
+                'label' => 'Payment receipt',
+                'name' => basename($t->payment_receipt),
+                'url' => $file('payment-receipt', $t->id),
+                'kind' => $fileKind($t->payment_receipt),
+                'status' => $t->status,
+            ];
+        }
+        if ($t->technical_report) {
+            $technicalReviewFiles[] = [
+                'label' => 'Technical report',
+                'name' => basename($t->technical_report),
+                'url' => $file('technical-report', $t->id),
+                'kind' => $fileKind($t->technical_report),
+                'status' => $t->status,
+            ];
+        }
+        if ($t->technical_review_letter) {
+            $technicalReviewFiles[] = [
+                'label' => 'Technical review letter',
+                'name' => basename($t->technical_review_letter),
+                'url' => $file('technical-review', $t->id),
+                'kind' => 'pdf',
+                'status' => $t->status,
+            ];
+        }
+    }
+
     $fileGroups = array_filter([
         'Application' => $appFiles,
-        'Disclosure letters' => $application->disclosures->map(fn ($d) => [
-            'label' => 'Disclosure letter', 'name' => basename($d->disclosure_letter), 'url' => $file('disclosure', $d->id), 'kind' => 'pdf', 'status' => $d->status,
-        ])->all(),
-        'Technical review letters' => $application->technicalReviews->map(fn ($t) => [
-            'label' => 'Technical review letter', 'name' => basename($t->technical_review_letter), 'url' => $file('technical-review', $t->id), 'kind' => 'pdf', 'status' => $t->status,
-        ])->all(),
+        'Disclosure' => $disclosureFiles,
+        'Technical review' => $technicalReviewFiles,
         'Final certificate' => $application->finalCertificate ? [[
             'label' => 'Final certificate'.($application->finalCertificate->certificate_number ? ' ('.$application->finalCertificate->certificate_number.')' : ''),
             'name' => basename($application->finalCertificate->final_certificate),
@@ -108,6 +168,10 @@
         $status === ApplicationStatus::Approved => ['green', 'Approved', 'The final certificate has been issued.'],
         $status === ApplicationStatus::Declined && $isApplicant => ['red', 'Declined', 'A reviewer declined this phase. Read the comment below.'],
         $status === ApplicationStatus::Declined => ['red', 'Declined', 'Waiting for the applicant to resubmit.'],
+        $status === ApplicationStatus::AwaitingPreApproval && $phase === ApplicationPhase::Disclosure && $isApplicant => ['amber', 'Disclosure document in progress', 'The reviewing team is preparing your disclosure document. You will be notified once it is sent so you can upload evidence of disclosure.'],
+        $status === ApplicationStatus::AwaitingPreApproval && $isApplicant => ['amber', 'Pre-approval in progress', 'The reviewing team is preparing your Technical Review pre-approval document. You will be notified as soon as it is ready so you can upload your payment receipt and technical report.'],
+        $status === ApplicationStatus::AwaitingUpload && $phase === ApplicationPhase::Disclosure => ['slate', 'Waiting for the applicant', 'The disclosure document has been sent. Waiting for the applicant to upload evidence of disclosure.'],
+        $status === ApplicationStatus::AwaitingUpload && $phase === ApplicationPhase::TechnicalReview => ['slate', 'Waiting for the applicant', 'The pre-approval document has been sent. Waiting for the applicant to upload their payment receipt and technical report.'],
         $status === ApplicationStatus::AwaitingUpload => ['slate', 'Waiting for the applicant', 'The applicant needs to upload the '.strtolower($phase->label()).' document.'],
         $status === ApplicationStatus::PendingReview && $isApplicant => ['amber', 'With the reviewing team', 'You will get an email and a dashboard notification when a decision is made.'],
         default => ['slate', $status->label(), 'No action is needed right now.'],
@@ -189,21 +253,109 @@
         {{-- Left: what to do, then the submission --}}
         <div class="min-w-0 space-y-4 xl:col-span-2">
 
+            {{-- Admin: send Disclosure document first --}}
+            @if ($canSendDisclosureDocument)
+                <section data-anim class="card border border-brand-100">
+                    <h3 class="text-base font-semibold text-slate-900">Send disclosure document</h3>
+                    <p class="mt-1 text-sm text-slate-500">Upload and send the disclosure document to the applicant first. Once sent, the applicant will be notified and can upload evidence of disclosure as many times as needed until accepted.</p>
+
+                    <form method="POST" action="{{ route('applications.disclosure-document', $application) }}" enctype="multipart/form-data" data-lock class="mt-5 space-y-4">
+                        @csrf
+                        <div>
+                            <label for="disclosure_document" class="mb-1.5 block text-sm font-medium text-slate-700">Disclosure document <span class="font-normal text-slate-400">(PDF, PNG, or JPG, up to 10 MB)</span></label>
+                            <input id="disclosure_document" name="disclosure_document" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" required class="block w-full rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-3 text-sm text-slate-600 transition file:mr-3 file:rounded-xl file:border-0 file:bg-brand-50 file:px-4 file:py-2 file:text-sm file:font-semibold file:text-brand-700 hover:border-brand-500">
+                            @error('disclosure_document')
+                                <p class="mt-1.5 text-xs font-medium text-red-600">{{ $message }}</p>
+                            @enderror
+                        </div>
+                        <button type="submit" class="btn w-full py-3.5 text-base sm:w-auto">Send disclosure document and notify applicant</button>
+                    </form>
+                </section>
+
+            {{-- Admin: send Technical Review pre-approval document first --}}
+            @elseif ($canSendPreApproval)
+                <section data-anim class="card border border-brand-100">
+                    <h3 class="text-base font-semibold text-slate-900">Send Technical Review pre-approval document</h3>
+                    <p class="mt-1 text-sm text-slate-500">Upload and send the pre-approval document to the applicant first. Once sent, the applicant will be notified and unlocked to upload their payment receipt and technical report.</p>
+
+                    <form method="POST" action="{{ route('applications.pre-approval', $application) }}" enctype="multipart/form-data" data-lock class="mt-5 space-y-4">
+                        @csrf
+                        <div>
+                            <label for="pre_approval_document" class="mb-1.5 block text-sm font-medium text-slate-700">Pre-approval document <span class="font-normal text-slate-400">(PDF, PNG, or JPG, up to 10 MB)</span></label>
+                            <input id="pre_approval_document" name="pre_approval_document" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" required class="block w-full rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-3 text-sm text-slate-600 transition file:mr-3 file:rounded-xl file:border-0 file:bg-brand-50 file:px-4 file:py-2 file:text-sm file:font-semibold file:text-brand-700 hover:border-brand-500">
+                            @error('pre_approval_document')
+                                <p class="mt-1.5 text-xs font-medium text-red-600">{{ $message }}</p>
+                            @enderror
+                        </div>
+                        <button type="submit" class="btn w-full py-3.5 text-base sm:w-auto">Send pre-approval document and notify applicant</button>
+                    </form>
+                </section>
+
             {{-- Review: Admin / Super Admin accept or decline --}}
-            @if ($canReview)
+            @elseif ($canReview)
                 <section data-anim class="card border border-brand-100">
                     <h3 class="text-base font-semibold text-slate-900">Review the {{ strtolower($phase->label()) }}</h3>
                     <p class="mt-1 text-sm text-slate-500">Accept to move this application to the next phase, or decline to send it back. Your comment is sent to the applicant by email and appears on their dashboard.</p>
 
-                    @if (! $awaiting instanceof \App\Models\EiaApplication)
-                        <a href="{{ $file($phase === ApplicationPhase::Disclosure ? 'disclosure' : 'technical-review', $awaiting->id) }}" target="_blank" rel="noopener" class="mt-4 flex items-center gap-3 rounded-2xl bg-slate-50 p-4 transition hover:bg-slate-100">
-                            <span class="grid h-10 w-10 place-items-center rounded-xl bg-white text-xs font-bold text-slate-500 ring-1 ring-slate-200">PDF</span>
-                            <span class="min-w-0 flex-1">
-                                <span class="block truncate text-sm font-medium text-slate-900">Submitted {{ strtolower($phase->label()) }} document</span>
-                                <span class="block text-xs text-slate-500">Uploaded {{ $awaiting->created_at->format('M j, Y, g:i A') }}. Opens in a new tab.</span>
-                            </span>
-                            <span class="text-sm font-semibold text-brand-700">View</span>
-                        </a>
+                    @if ($phase === ApplicationPhase::Disclosure && $awaiting instanceof \App\Models\Disclosure)
+                        <div class="mt-4 space-y-2.5">
+                            @if ($awaiting->hasDisclosureDocument())
+                                <a href="{{ $file('disclosure-document', $awaiting->id) }}" target="_blank" rel="noopener" class="flex items-center gap-3 rounded-2xl bg-slate-50 p-4 transition hover:bg-slate-100">
+                                    <span class="grid h-10 w-10 place-items-center rounded-xl bg-white text-xs font-bold text-slate-500 ring-1 ring-slate-200">DOC</span>
+                                    <span class="min-w-0 flex-1">
+                                        <span class="block truncate text-sm font-medium text-slate-900">Sent disclosure document</span>
+                                        <span class="block text-xs text-slate-500">Sent {{ $awaiting->disclosure_sent_at?->format('M j, Y, g:i A') ?? $awaiting->created_at->format('M j, Y, g:i A') }}. Opens in a new tab.</span>
+                                    </span>
+                                    <span class="text-sm font-semibold text-brand-700">View</span>
+                                </a>
+                            @endif
+
+                            @foreach ($awaiting->evidences as $ev)
+                                <a href="{{ $file('disclosure-evidence', $ev->id) }}" target="_blank" rel="noopener" class="flex items-center gap-3 rounded-2xl bg-slate-50 p-4 transition hover:bg-slate-100">
+                                    <span class="grid h-10 w-10 place-items-center rounded-xl bg-white text-xs font-bold text-slate-500 ring-1 ring-slate-200">EVD</span>
+                                    <span class="min-w-0 flex-1">
+                                        <span class="block truncate text-sm font-medium text-slate-900">Evidence of disclosure: {{ $ev->original_name ?: basename($ev->file_path) }}</span>
+                                        <span class="block text-xs text-slate-500">Uploaded {{ $ev->created_at->format('M j, Y, g:i A') }}. Opens in a new tab.</span>
+                                    </span>
+                                    <span class="text-sm font-semibold text-brand-700">View</span>
+                                </a>
+                            @endforeach
+                        </div>
+                    @elseif ($phase === ApplicationPhase::TechnicalReview && $awaiting instanceof \App\Models\TechnicalReview)
+                        <div class="mt-4 space-y-2.5">
+                            @if ($awaiting->pre_approval_document)
+                                <a href="{{ $file('pre-approval', $awaiting->id) }}" target="_blank" rel="noopener" class="flex items-center gap-3 rounded-2xl bg-slate-50 p-4 transition hover:bg-slate-100">
+                                    <span class="grid h-10 w-10 place-items-center rounded-xl bg-white text-xs font-bold text-slate-500 ring-1 ring-slate-200">DOC</span>
+                                    <span class="min-w-0 flex-1">
+                                        <span class="block truncate text-sm font-medium text-slate-900">Sent pre-approval document</span>
+                                        <span class="block text-xs text-slate-500">Sent {{ $awaiting->pre_approval_sent_at?->format('M j, Y, g:i A') ?? $awaiting->created_at->format('M j, Y, g:i A') }}. Opens in a new tab.</span>
+                                    </span>
+                                    <span class="text-sm font-semibold text-brand-700">View</span>
+                                </a>
+                            @endif
+
+                            @if ($awaiting->payment_receipt)
+                                <a href="{{ $file('payment-receipt', $awaiting->id) }}" target="_blank" rel="noopener" class="flex items-center gap-3 rounded-2xl bg-slate-50 p-4 transition hover:bg-slate-100">
+                                    <span class="grid h-10 w-10 place-items-center rounded-xl bg-white text-xs font-bold text-slate-500 ring-1 ring-slate-200">PAY</span>
+                                    <span class="min-w-0 flex-1">
+                                        <span class="block truncate text-sm font-medium text-slate-900">Submitted payment receipt</span>
+                                        <span class="block text-xs text-slate-500">Updated {{ $awaiting->updated_at->format('M j, Y, g:i A') }}. Opens in a new tab.</span>
+                                    </span>
+                                    <span class="text-sm font-semibold text-brand-700">View</span>
+                                </a>
+                            @endif
+
+                            @if ($awaiting->technical_report)
+                                <a href="{{ $file('technical-report', $awaiting->id) }}" target="_blank" rel="noopener" class="flex items-center gap-3 rounded-2xl bg-slate-50 p-4 transition hover:bg-slate-100">
+                                    <span class="grid h-10 w-10 place-items-center rounded-xl bg-white text-xs font-bold text-slate-500 ring-1 ring-slate-200">RPT</span>
+                                    <span class="min-w-0 flex-1">
+                                        <span class="block truncate text-sm font-medium text-slate-900">Submitted technical report</span>
+                                        <span class="block text-xs text-slate-500">Updated {{ $awaiting->updated_at->format('M j, Y, g:i A') }}. Opens in a new tab.</span>
+                                    </span>
+                                    <span class="text-sm font-semibold text-brand-700">View</span>
+                                </a>
+                            @endif
+                        </div>
                     @endif
 
                     <form id="review-form" method="POST" action="{{ route('applications.decide', $application) }}" enctype="multipart/form-data" data-lock class="mt-5 space-y-5">
@@ -286,33 +438,121 @@
                     </form>
                 </section>
 
-            {{-- Applicant uploads the next document --}}
+            {{-- Applicant uploads the next document(s) --}}
             @elseif ($canUpload)
                 <section data-anim class="card border border-brand-100">
-                    <h3 class="text-base font-semibold text-slate-900">Upload your {{ strtolower($phase->label()) }} letter</h3>
-                    <p class="mt-1 text-sm text-slate-500">Upload a PDF up to 10 MB. A reviewer will look at it and you will be notified of the decision.</p>
+                    @if ($phase === ApplicationPhase::Disclosure)
+                        <h3 class="text-base font-semibold text-slate-900">Upload evidence of disclosure</h3>
+                        <p class="mt-1 text-sm text-slate-500">Review the disclosure document below, then upload one or more evidence of disclosure files (PDF, PNG, or JPG, up to 10 MB each). You can upload as many files as needed until your disclosure is accepted.</p>
 
-                    @if ($lastDecline)
-                        <div class="mt-4 rounded-2xl bg-red-50 p-4 text-sm text-red-800">
-                            <p class="font-semibold">{{ $lastDecline->reviewer->name }} declined your last upload:</p>
-                            <p class="mt-1 whitespace-pre-line">{{ $lastDecline->comment }}</p>
-                            @if ($lastDecline->file_path)
-                                <a href="{{ $file('review', $lastDecline->id) }}" target="_blank" rel="noopener" class="mt-2 inline-block font-semibold underline">View attached file</a>
-                            @endif
-                        </div>
+                        @if ($latestDisclosure?->hasDisclosureDocument())
+                            @php $discDocPath = $latestDisclosure->disclosure_document ?: $latestDisclosure->disclosure_letter; @endphp
+                            <div class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-brand-50/70 p-4 ring-1 ring-brand-100">
+                                <div class="flex min-w-0 items-center gap-3">
+                                    <span class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-xs font-bold text-brand-700 ring-1 ring-brand-200">DOC</span>
+                                    <div class="min-w-0">
+                                        <p class="truncate text-sm font-semibold text-slate-900">Disclosure document</p>
+                                        <p class="truncate text-xs text-slate-600">{{ basename($discDocPath) }}</p>
+                                    </div>
+                                </div>
+                                <div class="flex shrink-0 items-center gap-2">
+                                    <a href="{{ $file('disclosure-document', $latestDisclosure->id) }}" target="_blank" rel="noopener" class="rounded-xl bg-white px-3.5 py-2 text-xs font-semibold text-brand-700 ring-1 ring-brand-200 transition hover:bg-brand-50">View</a>
+                                    <a href="{{ $file('disclosure-document', $latestDisclosure->id) }}?download=1" class="rounded-xl bg-brand-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-brand-700">Download</a>
+                                </div>
+                            </div>
+                        @endif
+
+                        @if ($lastDecline)
+                            <div class="mt-4 rounded-2xl bg-red-50 p-4 text-sm text-red-800">
+                                <p class="font-semibold">{{ $lastDecline->reviewer->name }} declined your last Disclosure review:</p>
+                                <p class="mt-1 whitespace-pre-line">{{ $lastDecline->comment }}</p>
+                                @if ($lastDecline->file_path)
+                                    <a href="{{ $file('review', $lastDecline->id) }}" target="_blank" rel="noopener" class="mt-2 inline-block font-semibold underline">View attached file</a>
+                                @endif
+                                <p class="mt-2 text-xs font-medium text-red-700">You can upload additional evidence of disclosure below.</p>
+                            </div>
+                        @endif
+
+                        @if ($latestDisclosure?->evidences?->isNotEmpty())
+                            <div class="mt-4 rounded-2xl bg-slate-50 p-4">
+                                <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Uploaded evidence ({{ $latestDisclosure->evidences->count() }})</p>
+                                <ul class="mt-2 divide-y divide-slate-200/70">
+                                    @foreach ($latestDisclosure->evidences as $ev)
+                                        <li class="flex items-center justify-between gap-3 py-2 text-sm">
+                                            <span class="truncate font-medium text-slate-800">{{ $ev->original_name ?: basename($ev->file_path) }}</span>
+                                            <a href="{{ $file('disclosure-evidence', $ev->id) }}" target="_blank" rel="noopener" class="shrink-0 text-xs font-semibold text-brand-700 hover:underline">View</a>
+                                        </li>
+                                    @endforeach
+                                </ul>
+                            </div>
+                        @endif
+
+                        <form method="POST" action="{{ route('applications.submit', $application) }}" enctype="multipart/form-data" data-lock class="mt-5 space-y-4">
+                            @csrf
+                            <div>
+                                <label for="evidence" class="mb-1.5 block text-sm font-medium text-slate-700">Evidence of disclosure file(s) <span class="font-normal text-slate-400">(PDF, PNG, or JPG, up to 10 MB each — multiple allowed)</span></label>
+                                <input id="evidence" name="evidence[]" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" required class="block w-full rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-3 text-sm text-slate-600 transition file:mr-3 file:rounded-xl file:border-0 file:bg-brand-50 file:px-4 file:py-2 file:text-sm file:font-semibold file:text-brand-700 hover:border-brand-500">
+                                @error('evidence')
+                                    <p class="mt-1.5 text-xs font-medium text-red-600">{{ $message }}</p>
+                                @enderror
+                                @error('evidence.*')
+                                    <p class="mt-1.5 text-xs font-medium text-red-600">{{ $message }}</p>
+                                @enderror
+                            </div>
+                            <button type="submit" class="btn w-full py-3.5 text-base sm:w-auto">Upload evidence and send for review</button>
+                        </form>
+                    @elseif ($phase === ApplicationPhase::TechnicalReview)
+                        <h3 class="text-base font-semibold text-slate-900">Upload your payment receipt and technical report</h3>
+                        <p class="mt-1 text-sm text-slate-500">Review the pre-approval document below, then upload both your payment receipt and technical report (PDF, PNG, or JPG, up to 10 MB each).</p>
+
+                        @if ($latestTechnicalReview?->pre_approval_document)
+                            <div class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-brand-50/70 p-4 ring-1 ring-brand-100">
+                                <div class="flex min-w-0 items-center gap-3">
+                                    <span class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-xs font-bold text-brand-700 ring-1 ring-brand-200">DOC</span>
+                                    <div class="min-w-0">
+                                        <p class="truncate text-sm font-semibold text-slate-900">Pre-approval document</p>
+                                        <p class="truncate text-xs text-slate-600">{{ basename($latestTechnicalReview->pre_approval_document) }}</p>
+                                    </div>
+                                </div>
+                                <div class="flex shrink-0 items-center gap-2">
+                                    <a href="{{ $file('pre-approval', $latestTechnicalReview->id) }}" target="_blank" rel="noopener" class="rounded-xl bg-white px-3.5 py-2 text-xs font-semibold text-brand-700 ring-1 ring-brand-200 transition hover:bg-brand-50">View</a>
+                                    <a href="{{ $file('pre-approval', $latestTechnicalReview->id) }}?download=1" class="rounded-xl bg-brand-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-brand-700">Download</a>
+                                </div>
+                            </div>
+                        @endif
+
+                        @if ($lastDecline)
+                            <div class="mt-4 rounded-2xl bg-red-50 p-4 text-sm text-red-800">
+                                <p class="font-semibold">{{ $lastDecline->reviewer->name }} declined your last Technical Review submission:</p>
+                                <p class="mt-1 whitespace-pre-line">{{ $lastDecline->comment }}</p>
+                                @if ($lastDecline->file_path)
+                                    <a href="{{ $file('review', $lastDecline->id) }}" target="_blank" rel="noopener" class="mt-2 inline-block font-semibold underline">View attached file</a>
+                                @endif
+                                <p class="mt-2 text-xs font-medium text-red-700">Please re-upload both your payment receipt and technical report below.</p>
+                            </div>
+                        @endif
+
+                        <form method="POST" action="{{ route('applications.submit', $application) }}" enctype="multipart/form-data" data-lock class="mt-5 space-y-4">
+                            @csrf
+                            <div>
+                                <label for="payment_receipt" class="mb-1.5 block text-sm font-medium text-slate-700">Payment receipt <span class="font-normal text-slate-400">(PDF, PNG, or JPG, up to 10 MB)</span></label>
+                                <input id="payment_receipt" name="payment_receipt" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" required class="block w-full rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-3 text-sm text-slate-600 transition file:mr-3 file:rounded-xl file:border-0 file:bg-brand-50 file:px-4 file:py-2 file:text-sm file:font-semibold file:text-brand-700 hover:border-brand-500">
+                                @error('payment_receipt')
+                                    <p class="mt-1.5 text-xs font-medium text-red-600">{{ $message }}</p>
+                                @enderror
+                            </div>
+
+                            <div>
+                                <label for="technical_report" class="mb-1.5 block text-sm font-medium text-slate-700">Technical report <span class="font-normal text-slate-400">(PDF, PNG, or JPG, up to 10 MB)</span></label>
+                                <input id="technical_report" name="technical_report" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" required class="block w-full rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-3 text-sm text-slate-600 transition file:mr-3 file:rounded-xl file:border-0 file:bg-brand-50 file:px-4 file:py-2 file:text-sm file:font-semibold file:text-brand-700 hover:border-brand-500">
+                                @error('technical_report')
+                                    <p class="mt-1.5 text-xs font-medium text-red-600">{{ $message }}</p>
+                                @enderror
+                            </div>
+
+                            <button type="submit" class="btn w-full py-3.5 text-base sm:w-auto">Upload and send for review</button>
+                        </form>
                     @endif
-
-                    <form method="POST" action="{{ route('applications.submit', $application) }}" enctype="multipart/form-data" data-lock class="mt-5 space-y-4">
-                        @csrf
-                        <div>
-                            <label for="letter" class="mb-1.5 block text-sm font-medium text-slate-700">Letter (PDF)</label>
-                            <input id="letter" name="letter" type="file" accept=".pdf,application/pdf" required class="block w-full rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-3 text-sm text-slate-600 transition file:mr-3 file:rounded-xl file:border-0 file:bg-brand-50 file:px-4 file:py-2 file:text-sm file:font-semibold file:text-brand-700 hover:border-brand-500">
-                            @error('letter')
-                                <p class="mt-1.5 text-xs font-medium text-red-600">{{ $message }}</p>
-                            @enderror
-                        </div>
-                        <button type="submit" class="btn w-full py-3.5 text-base sm:w-auto">Upload and send for review</button>
-                    </form>
                 </section>
 
             {{-- Nothing to do: say where things stand --}}

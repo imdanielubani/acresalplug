@@ -17,7 +17,9 @@ Route::middleware('auth')->prefix('admin')->group(function () {
         Route::get('/dashboard', [DashboardController::class, 'admin'])->name('admin.dashboard');
         Route::get('/applications', [EiaApplicationController::class, 'index'])->name('admin.applications.index');
 
-        // Accept or decline the current phase, and issue the final certificate
+        // Send pre-approval document for technical review, accept/decline phases, and issue certificate
+        Route::post('/applications/{application}/disclosure-document', [ApplicationWorkflowController::class, 'sendDisclosureDocument'])->name('applications.disclosure-document');
+        Route::post('/applications/{application}/pre-approval', [ApplicationWorkflowController::class, 'sendPreApproval'])->name('applications.pre-approval');
         Route::post('/applications/{application}/decision', [ApplicationWorkflowController::class, 'decide'])->name('applications.decide');
         Route::post('/applications/{application}/certificate', [ApplicationWorkflowController::class, 'issue'])->name('applications.issue');
     });

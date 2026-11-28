@@ -13,12 +13,12 @@
 </head>
 <body>
 @php
-    $user = auth()->user();
-    $unread = $user->unreadNotifications()->count();
+    $currentUser = auth()->user();
+    $unread = $currentUser->unreadNotifications()->count();
 
     // Applicants and the back-office have separate dashboards
-    $home = $user->isUser() ? route('dashboard') : route('admin.dashboard');
-    $homeRoute = $user->isUser() ? 'dashboard' : 'admin.dashboard';
+    $home = $currentUser->isUser() ? route('dashboard') : route('admin.dashboard');
+    $homeRoute = $currentUser->isUser() ? 'dashboard' : 'admin.dashboard';
 
     $icons = [
         'home' => 'M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M9 22V12h6v10',
@@ -28,13 +28,14 @@
         'upload' => 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4 M17 8l-5-5-5 5 M12 3v12',
         'activity' => 'M22 12h-4l-3 9L9 3l-3 9H2',
         'bell' => 'M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9 M13.73 21a2 2 0 0 1-3.46 0',
+        'user' => 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
         'logout' => 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4 M16 17l5-5-5-5 M21 12H9',
         'menu' => 'M3 12h18 M3 6h18 M3 18h18',
         'close' => 'M18 6L6 18 M6 6l12 12',
     ];
 
-    // [label, icon, href, route name or pattern that marks the link active]
-    $nav = match ($user->role) {
+    // Strictly indexed: [0 => label, 1 => icon, 2 => href, 3 => route name or patterns]
+    $nav = match ($currentUser->role) {
         Role::SuperAdmin => [
             ['Dashboard', 'home', $home, $homeRoute],
             ['Applications', 'file', route('admin.applications.index'), ['admin.applications.*', 'applications.*']],
@@ -42,7 +43,6 @@
             ['Document fields', 'upload', route('document-fields.index'), 'document-fields.*'],
             ['Activity log', 'activity', route('activity.index'), 'activity.*'],
             ['Notifications', 'bell', route('notifications.index'), 'notifications.*'],
-
             ['Users', 'users', route('users.index'), 'users.*'],
         ],
         Role::Admin => [
@@ -53,6 +53,7 @@
         default => [
             ['Dashboard', 'home', $home, $homeRoute],
             ['My applications', 'file', route('applications.index'), 'applications.*'],
+            ['Profile', 'user', route('profile.edit'), 'profile.*'],
             ['Notifications', 'bell', route('notifications.index'), 'notifications.*'],
         ],
     };
@@ -81,10 +82,13 @@
                 </div>
 
                 <nav class="mt-6 flex-1 space-y-1 overflow-y-auto pb-10">
-                    @foreach ($nav as [$label, $icon, $href, $route])
-                        @php $active = $route && request()->routeIs($route); @endphp
+                    @foreach ($nav as $item)
+                        @php
+                            [$label, $icon, $href, $route] = array_values($item);
+                            $active = ! empty($route) && request()->routeIs($route);
+                        @endphp
                         <a href="{{ $href }}" class="flex items-center gap-3 rounded-2xl px-4 py-3 text-sm transition {{ $active ? 'bg-brand-50 font-semibold text-brand-700' : 'font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900' }}">
-                            <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="{{ $icons[$icon] }}"/></svg>
+                            <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="{{ $icons[$icon] ?? $icons['file'] }}"/></svg>
                             {{ $label }}
                             @if ($label === 'Notifications' && $unread)
                                 <span class="ml-auto rounded-full bg-gold-500 px-2 py-0.5 text-xs font-bold text-white">{{ $unread }}</span>
@@ -95,10 +99,10 @@
 
                 <div class="border-t border-slate-100 pt-4">
                     <div class="flex items-center gap-3">
-                        <div class="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-brand-600 font-bold text-white">{{ mb_strtoupper(mb_substr($user->name, 0, 1)) }}</div>
+                        <div class="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-brand-600 font-bold text-white">{{ mb_strtoupper(mb_substr($currentUser->name, 0, 1)) }}</div>
                         <div class="min-w-0 flex-1">
-                            <p class="truncate text-sm font-semibold text-slate-900">{{ $user->name }}</p>
-                            <p class="truncate text-xs text-slate-500">{{ $user->role->label() }}</p>
+                            <p class="truncate text-sm font-semibold text-slate-900">{{ $currentUser->name }}</p>
+                            <p class="truncate text-xs text-slate-500">{{ $currentUser->role->label() }}</p>
                         </div>
                         <form method="POST" action="{{ route('logout') }}">
                             @csrf

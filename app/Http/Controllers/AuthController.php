@@ -31,6 +31,14 @@ class AuthController extends Controller
         if (Auth::attempt([...$credentials, 'is_active' => true], $request->boolean('remember'))) {
             $request->session()->regenerate();
 
+            $user = $request->user();
+
+            if ($user->isUser() && ! $user->hasCompleteProfile()) {
+                return redirect()
+                    ->route('profile.setup')
+                    ->with('status', 'Please complete your applicant profile before continuing.');
+            }
+
             return redirect()->intended(route('dashboard'));
         }
 
@@ -60,7 +68,10 @@ class AuthController extends Controller
         Auth::login($user);
         $request->session()->regenerate();
 
-        return redirect()->route('dashboard');
+        // return redirect()->route('dashboard');
+        return redirect()
+            ->route('profile.setup')
+            ->with('status', 'Account created. Please complete your applicant profile to continue.');
     }
 
     public function logout(Request $request): RedirectResponse

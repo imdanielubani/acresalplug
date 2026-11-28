@@ -22,6 +22,20 @@ class ApplicationFileController extends Controller
             'signature' => $application->proponent_signature_path,
             'document' => $application->documents()->findOrFail($id)->file_path,
             'disclosure' => $application->disclosures()->findOrFail($id)->disclosure_letter,
+            'disclosure-document' => (function () use ($application, $id) {
+                $disclosure = $application->disclosures()->findOrFail($id);
+
+                return $disclosure->disclosure_document ?: $disclosure->disclosure_letter;
+            })(),
+            'disclosure-evidence' => $application->disclosures()
+                ->whereHas('evidences', fn ($query) => $query->whereKey($id))
+                ->firstOrFail()
+                ->evidences()
+                ->findOrFail($id)
+                ->file_path,
+            'pre-approval' => $application->technicalReviews()->findOrFail($id)->pre_approval_document,
+            'payment-receipt' => $application->technicalReviews()->findOrFail($id)->payment_receipt,
+            'technical-report' => $application->technicalReviews()->findOrFail($id)->technical_report,
             'technical-review' => $application->technicalReviews()->findOrFail($id)->technical_review_letter,
             'certificate' => $application->finalCertificate?->final_certificate,
             'review' => $application->reviews()->findOrFail($id)->file_path,

@@ -3,7 +3,36 @@ import { gsap } from 'gsap';
 const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const has = (selector) => document.querySelector(selector);
 
+function initCharacterCounters() {
+    document.querySelectorAll('input[maxlength], textarea[maxlength]').forEach((field) => {
+        if (field.type === 'hidden' || field.readOnly || field.disabled) return;
+
+        const max = Number(field.getAttribute('maxlength'));
+        if (!Number.isFinite(max) || max <= 0) return;
+
+        const counter = document.createElement('p');
+        counter.className = 'mt-1 text-right text-xs text-slate-400 tabular-nums';
+        counter.setAttribute('aria-live', 'polite');
+
+        const updateCount = () => {
+            const length = field.value.length;
+            counter.textContent = `${length.toLocaleString()} / ${max.toLocaleString()}`;
+            const nearLimit = length >= max * 0.9;
+            counter.classList.toggle('text-amber-600', nearLimit && length < max);
+            counter.classList.toggle('text-red-600', length >= max);
+            counter.classList.toggle('font-medium', length >= max);
+            counter.classList.toggle('text-slate-400', !nearLimit);
+        };
+
+        field.insertAdjacentElement('afterend', counter);
+        field.addEventListener('input', updateCount);
+        updateCount();
+    });
+}
+
 document.addEventListener('DOMContentLoaded', () => {
+    initCharacterCounters();
+
     // One entrance sequence per page
     if (!reduce) {
         if (has('[data-anim]')) {

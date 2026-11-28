@@ -17,6 +17,10 @@ class TechnicalReview extends Model
     protected $fillable = [
         'eia_application_id',
         'technical_review_letter',
+        'pre_approval_document',
+        'pre_approval_sent_at',
+        'payment_receipt',
+        'technical_report',
         'status',
         'created_by',
         'updated_by',
@@ -26,7 +30,18 @@ class TechnicalReview extends Model
     {
         return [
             'status' => SubmissionStatus::class,
+            'pre_approval_sent_at' => 'datetime',
         ];
+    }
+    
+    public function hasPreApprovalDocument(): bool
+    {
+        return filled($this->pre_approval_document);
+    }
+
+    public function hasApplicantSubmission(): bool
+    {
+        return filled($this->payment_receipt) && filled($this->technical_report);
     }
 
     public function application(): BelongsTo

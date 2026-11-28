@@ -14,13 +14,13 @@
             'title' => 'Project details',
             'hint' => 'Who is applying, and what the project is called.',
             'fields' => [
-                ['name' => 'title', 'label' => 'Project title', 'placeholder' => 'Lekki Solar Mini-Grid & Storage Facility', 'hint' => 'The formal title, as written on your proposal.', 'full' => true],
-                ['name' => 'project_name', 'label' => 'Project name', 'placeholder' => 'Lekki Mini-Grid', 'hint' => 'The short name the project is known by.', 'full' => true],
-                ['name' => 'proponent_email', 'label' => 'Proponent email', 'type' => 'email', 'default' => $user->email],
-                ['name' => 'proponent_phone', 'label' => 'Proponent phone', 'type' => 'tel', 'default' => $user->phone],
-                ['name' => 'proponent_designation', 'label' => 'Designation', 'placeholder' => 'Managing Director', 'full' => true],
-                ['name' => 'proponent_address', 'label' => 'Proponent address', 'type' => 'textarea', 'rows' => 3],
-                ['name' => 'project_address', 'label' => 'Project site address', 'type' => 'textarea', 'rows' => 3],
+                ['name' => 'title', 'label' => 'Project title', 'maxlength' => 255, 'placeholder' => 'Lekki Solar Mini-Grid & Storage Facility', 'hint' => 'The formal title, as written on your proposal.', 'full' => true],
+                ['name' => 'project_name', 'label' => 'Project name', 'maxlength' => 255, 'placeholder' => 'Lekki Mini-Grid', 'hint' => 'The short name the project is known by.', 'full' => true],
+                ['name' => 'proponent_email', 'label' => 'Proponent email', 'type' => 'email', 'maxlength' => 255, 'default' => $user->email],
+                ['name' => 'proponent_phone', 'label' => 'Proponent phone', 'type' => 'tel', 'maxlength' => 40, 'default' => $profile?->phone ?? $user->phone],
+                ['name' => 'proponent_designation', 'label' => 'Designation', 'maxlength' => 255, 'default' => $profile?->designation, 'placeholder' => 'Managing Director', 'full' => true],
+                ['name' => 'proponent_address', 'label' => 'Proponent address', 'type' => 'textarea', 'rows' => 3, 'maxlength' => 1000, 'default' => $profile?->address],
+                ['name' => 'project_address', 'label' => 'Project site address', 'type' => 'textarea', 'rows' => 3, 'maxlength' => 1000],
             ],
         ],
         [
@@ -33,14 +33,14 @@
             'title' => 'Project scope and consultant',
             'hint' => 'What the project does, what it uses and how long it runs.',
             'fields' => [
-                ['name' => 'sector', 'label' => 'Sector or sub-sector'],
-                ['name' => 'lifespan', 'label' => 'Expected lifespan', 'placeholder' => '25 years'],
-                ['name' => 'raw_material_source', 'label' => 'Source of raw materials', 'hint' => 'For example local, imported or both.', 'full' => true],
-                ['name' => 'description', 'label' => 'Brief project description', 'type' => 'textarea', 'rows' => 4, 'full' => true],
-                ['heading' => 'EIA consultant'],
-                ['name' => 'consultant_name', 'label' => 'Consultant name'],
-                ['name' => 'consultant_phone', 'label' => 'Consultant phone', 'type' => 'tel'],
-                ['name' => 'consultant_address', 'label' => 'Consultant address', 'full' => true],
+                ['name' => 'sector', 'label' => 'Sector or sub-sector', 'maxlength' => 255],
+                ['name' => 'lifespan', 'label' => 'Expected lifespan', 'maxlength' => 255, 'placeholder' => '25 years'],
+                ['name' => 'raw_material_source', 'label' => 'Source of raw materials', 'maxlength' => 1000, 'hint' => 'For example local, imported or both.', 'full' => true],
+                ['name' => 'description', 'label' => 'Brief project description', 'type' => 'textarea', 'rows' => 4, 'maxlength' => 5000,'full' => true],
+                ['heading' => 'EIA consultant', 'subhint' => 'Sourced from your applicant profile.'],
+                ['name' => 'applicant_name', 'label' => 'applicant name', 'maxlength' => 255, 'default' => $profile?->applicant_name, 'readonly' => true],
+                ['name' => 'applicant_phone', 'label' => 'applicant phone', 'type' => 'tel', 'maxlength' => 40, 'default' => $profile?->applicant_phone, 'readonly' => true],
+                ['name' => 'applicant_address', 'label' => 'applicant address', 'maxlength' => 1000, 'default' => $profile?->applicant_address, 'readonly' => true, 'full' => true],
             ],
         ],
         [
@@ -113,19 +113,41 @@
                                 <div class="grid gap-x-5 gap-y-5 sm:grid-cols-2">
                                     @foreach ($section['fields'] as $f)
                                         @if (isset($f['heading']))
-                                            <div class="mt-2 border-t border-slate-100 pt-5 sm:col-span-2">
-                                                <h3 class="text-sm font-semibold text-slate-900">{{ $f['heading'] }}</h3>
+                                            <div class="mt-2 flex flex-wrap items-baseline justify-between gap-2 border-t border-slate-100 pt-5 sm:col-span-2">
+                                                <div>
+                                                    <h3 class="text-sm font-semibold text-slate-900">{{ $f['heading'] }}</h3>
+                                                    @if (! empty($f['subhint']))
+                                                        <p class="mt-0.5 text-xs text-slate-500">{{ $f['subhint'] }}</p>
+                                                    @endif
+                                                </div>
+                                                <a href="{{ route('profile.edit') }}" class="text-xs font-medium text-brand-700 hover:underline">Edit in profile</a>
                                             </div>
                                             @continue
                                         @endif
+
+                                        @php
+                                            $isReadonly = (bool) ($f['readonly'] ?? false);
+                                            $fieldValue = $isReadonly
+                                                ? ($f['default'] ?? '')
+                                                : old($f['name'], $f['default'] ?? null);
+                                        @endphp
 
                                         <div class="{{ ($f['full'] ?? false) ? 'sm:col-span-2' : '' }}">
                                             <label for="{{ $f['name'] }}" class="mb-1.5 block text-sm font-medium text-slate-700">{{ $f['label'] }}</label>
 
                                             @if (($f['type'] ?? 'text') === 'textarea')
-                                                <textarea id="{{ $f['name'] }}" name="{{ $f['name'] }}" rows="{{ $f['rows'] ?? 3 }}" @required($f['required'] ?? true) class="field resize-y @error($f['name']) border-red-300 @enderror">{{ old($f['name']) }}</textarea>
+                                                <textarea id="{{ $f['name'] }}" name="{{ $f['name'] }}" rows="{{ $f['rows'] ?? 3 }}"
+                                                    @if (! empty($f['maxlength'])) maxlength="{{ $f['maxlength'] }}" @endif
+                                                    @required(($f['required'] ?? true) && ! $isReadonly)
+                                                    @readonly($isReadonly)
+                                                    class="field resize-y {{ $isReadonly ? 'bg-slate-100 text-slate-600' : '' }} @error($f['name']) border-red-300 @enderror">{{ $fieldValue }}</textarea>
                                             @else
-                                                <input id="{{ $f['name'] }}" name="{{ $f['name'] }}" type="{{ $f['type'] ?? 'text' }}" value="{{ old($f['name'], $f['default'] ?? null) }}" placeholder="{{ $f['placeholder'] ?? '' }}" @required($f['required'] ?? true) class="field @error($f['name']) border-red-300 @enderror">
+                                                <input id="{{ $f['name'] }}" name="{{ $f['name'] }}" type="{{ $f['type'] ?? 'text' }}"
+                                                    value="{{ $fieldValue }}" placeholder="{{ $f['placeholder'] ?? '' }}"
+                                                    @if (! empty($f['maxlength'])) maxlength="{{ $f['maxlength'] }}" @endif
+                                                    @required(($f['required'] ?? true) && ! $isReadonly)
+                                                    @readonly($isReadonly)
+                                                    class="field {{ $isReadonly ? 'bg-slate-100 text-slate-600' : '' }} @error($f['name']) border-red-300 @enderror">
                                             @endif
 
                                             @if (! empty($f['hint']))
@@ -134,6 +156,7 @@
                                             @error($f['name'])
                                                 <p class="mt-1.5 text-xs font-medium text-red-600">{{ $message }}</p>
                                             @enderror
+                                            <p data-field-error="{{ $f['name'] }}" hidden class="mt-1.5 text-xs font-medium text-red-600"></p>
                                         </div>
                                     @endforeach
                                 </div>
@@ -497,7 +520,7 @@
     const groupFilled = (group) => group.querySelectorAll('input:checked').length > 0;
 
     function sectionDone(section) {
-        const fields = [...section.querySelectorAll('input[required], textarea[required]')]
+        const fields = [...section.querySelectorAll('input[required]:not([readonly]), textarea[required]:not([readonly])')]
             .filter((el) => el.type !== 'checkbox' && el.type !== 'radio');
         const fieldsOk = fields.every((el) => (el.type === 'file' ? el.files.length > 0 : el.value.trim() !== ''));
         const groupsOk = [...section.querySelectorAll('[data-group]')].every(groupFilled);
@@ -532,7 +555,72 @@
     form.addEventListener('input', update);
     form.addEventListener('change', update);
 
+    // trucated word preventer
+    /* ---------- Description length & paste-truncation guard ---------- */
+    const descriptionField = document.getElementById('description');
+    const descriptionError = form.querySelector('[data-field-error="description"]');
+    const MAX_DESC_CHARS = 5000;
+    const encoder = new TextEncoder();
+
+    function checkDescription(customMessage = null) {
+        if (!descriptionField || !descriptionError) return true;
+
+        const value = descriptionField.value;
+        const charCount = [...value].length;
+        const byteCount = encoder.encode(value).length;
+
+        let message = customMessage;
+        if (!message && charCount > MAX_DESC_CHARS) {
+            message = `Brief project description is ${charCount.toLocaleString()} characters (maximum ${MAX_DESC_CHARS.toLocaleString()}). Please shorten it before submitting.`;
+        } else if (!message && byteCount > 65535) {
+            message = 'Brief project description exceeds the maximum allowed text size. Please remove special formatting or shorten it.';
+        }
+
+        if (message) {
+            descriptionError.textContent = message;
+            descriptionError.hidden = false;
+            descriptionField.classList.add('border-red-400', 'focus:border-red-500');
+            return false;
+        }
+
+        descriptionError.hidden = true;
+        descriptionError.textContent = '';
+        descriptionField.classList.remove('border-red-400', 'focus:border-red-500');
+        return true;
+    }
+
+    if (descriptionField) {
+        // Detect if pasted content exceeds maxlength and would be truncated by the browser
+        descriptionField.addEventListener('paste', (e) => {
+            const pasted = (e.clipboardData || window.clipboardData)?.getData('text') || '';
+            const selectionLen = descriptionField.selectionEnd - descriptionField.selectionStart;
+            const projectedLen = descriptionField.value.length - selectionLen + pasted.length;
+
+            if (projectedLen > MAX_DESC_CHARS) {
+                const overflow = projectedLen - MAX_DESC_CHARS;
+                // Let the browser insert up to maxlength, then immediately warn the user
+                setTimeout(() => {
+                    checkDescription(
+                        `Your pasted text was truncated by ${overflow.toLocaleString()} character${overflow === 1 ? '' : 's'} to fit the ${MAX_DESC_CHARS.toLocaleString()}-character limit. Review the text before submitting.`
+                    );
+                }, 0);
+            }
+        });
+
+        descriptionField.addEventListener('input', () => {
+            checkDescription();
+        });
+    }
+
     form.addEventListener('submit', (e) => {
+        if (!checkDescription()) {
+            e.preventDefault();
+            descriptionField.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            descriptionField.focus();
+            return;
+        }
+
+
         const missing = [...form.querySelectorAll('[data-group]')].find((g) => !groupFilled(g));
         if (missing) {
             e.preventDefault();

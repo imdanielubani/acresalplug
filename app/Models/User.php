@@ -6,6 +6,7 @@ use App\Enums\Role;
 use App\Models\Concerns\TracksUsers;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 
@@ -57,5 +58,17 @@ class User extends Authenticatable
     public function applications(): HasMany
     {
         return $this->hasMany(EiaApplication::class, 'user_id');
+    }
+    public function profile(): HasOne
+    {
+        return $this->hasOne(Profile::class, 'user_id');
+    }
+    public function hasCompleteProfile(): bool
+    {
+        if (! $this->isUser()) {
+            return true;
+        }
+
+        return (bool) $this->profile?->isComplete();
     }
 }

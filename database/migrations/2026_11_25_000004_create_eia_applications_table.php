@@ -30,9 +30,9 @@ return new class extends Migration
             $table->string('sector');
             $table->string('lifespan');
 
-            $table->string('consultant_name');
-            $table->string('consultant_phone');
-            $table->text('consultant_address');
+            $table->string('applicant_name');
+            $table->string('applicant_phone');
+            $table->text('applicant_address');
 
             $table->string('proponent_designation');
             $table->string('proponent_stamp_path')->nullable();     // PNG only
