@@ -87,15 +87,20 @@ RUN npm run build
 # ---------- Stage 2: PHP application ----------
 FROM serversideup/php:8.4-fpm-nginx
 
-# Production PHP settings (serversideup reads these env vars)
-ENV PHP_OPCACHE_ENABLE=1 \
+# App lives in /var/www/eia inside the container (isolated from the host and other apps).
+# APP_BASE_DIR tells the Laravel startup automations where the app is;
+# NGINX_WEBROOT points Nginx at Laravel's public folder.
+# The PHP_* values are production settings read by the serversideup image.
+ENV APP_BASE_DIR=/var/www/eia \
+    NGINX_WEBROOT=/var/www/eia/public \
+    PHP_OPCACHE_ENABLE=1 \
     PHP_UPLOAD_MAX_FILE_SIZE=20M \
     PHP_POST_MAX_SIZE=100M \
     PHP_MEMORY_LIMIT=256M \
     PHP_MAX_EXECUTION_TIME=120
 
 USER root
-WORKDIR /var/www/html
+WORKDIR /var/www/eia
 
 # Install PHP dependencies first (better layer caching)
 COPY composer.json composer.lock ./
@@ -111,13 +116,20 @@ RUN composer dump-autoload --optimize --no-dev \
     && mkdir -p storage/app/private storage/app/public \
        storage/framework/cache storage/framework/sessions storage/framework/views \
        storage/logs bootstrap/cache \
-    && chown -R www-data:www-data /var/www/html
+    && chown -R www-data:www-data /var/www/eia
 
 USER www-data
 
 # serversideup fpm-nginx listens on 8080
 EXPOSE 8080
+
+# Laravel's built-in /up route: Dokploy (Docker Swarm) waits for "healthy" before
+# switching traffic, giving zero-downtime deploys and auto-restart on failure.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD curl -fsS http://localhost:8080/up || exit 1
 ```
+
+> **Why `/var/www/eia`?** It is a path *inside this container only*. Every Dokploy app has its own isolated filesystem, so it can't clash with other sites on the server (even ones using `/var/www/html`). The two `ENV` lines above are required: without them Nginx serves a 404 and the startup migrations don't run.
 
 ### 3.2 `.dockerignore`
 
@@ -294,23 +306,17 @@ Go to **Advanced → Volumes / Mounts → Add Volume**:
 |---|---|
 | Mount type | Volume |
 | Volume name | `acresal-storage` |
-| Mount path | `/var/www/html/storage/app` |
+| Mount path | `/var/www/eia/storage/app` |
 
 This keeps `storage/app/private/applications/**` (stamps, signatures, EIA documents, receipts, reports and certificates) across deploys.
 
-### 6.3 Health check (optional, enables zero-downtime deploys)
+### 6.3 Health check (already built in)
 
-Go to **Advanced → Swarm Settings → Health Check**:
+The `Dockerfile` defines a `HEALTHCHECK` against `/up`, so you don't need to configure anything in Dokploy. On each deploy, Swarm waits for the new container to report *healthy* before it switches traffic over, and it restarts the container if the check keeps failing.
 
-```json
-{
-  "Test": ["CMD", "curl", "-f", "http://localhost:8080/up"],
-  "Interval": 30000000000,
-  "Timeout": 10000000000,
-  "StartPeriod": 30000000000,
-  "Retries": 3
-}
-```
+To check the status on the server: `docker ps`. The STATUS column shows `(healthy)`.
+
+> Leave **Advanced → Swarm Settings → Health Check** empty. A value there overrides the Dockerfile one.
 
 ---
 
@@ -428,8 +434,8 @@ Run these from the container **Terminal** in Dokploy:
 | 500 error, `SQLSTATE[HY000] [2002]` | Wrong `DB_HOST`. Use the database's **Internal Host**, not `localhost` or `127.0.0.1` |
 | "Your uploaded files exceed the maximum allowed size" | Raise `PHP_POST_MAX_SIZE` / `PHP_UPLOAD_MAX_FILE_SIZE` (in the Dockerfile `ENV` or as app env vars) and redeploy |
 | 500 error when an admin sends a decision or certificate | SMTP failure (mail is sent synchronously). Fix the `MAIL_*` values or set `MAIL_MAILER=log` |
-| Uploaded documents vanish after a deploy | Volume missing or mounted at the wrong path. It must be `/var/www/html/storage/app` |
-| `Permission denied` writing to `storage/` | The volume was created with root ownership. Run `docker exec -u root <container> chown -R www-data:www-data /var/www/html/storage` on the host |
+| Uploaded documents vanish after a deploy | Volume missing or mounted at the wrong path. It must be `/var/www/eia/storage/app` |
+| `Permission denied` writing to `storage/` | The volume was created with root ownership. Run `docker exec -u root <container> chown -R www-data:www-data /var/www/eia/storage` on the host |
 | Let's Encrypt certificate not issued | DNS doesn't point to the server yet, or port 80 is blocked. Check the Traefik logs in Dokploy |
 | Blank page with `APP_DEBUG=false` | Check the **Logs** tab. Never turn on `APP_DEBUG=true` in production for longer than a quick diagnosis |
 
@@ -454,7 +460,7 @@ If you add scheduled tasks to `routes/console.php`, use Dokploy **Schedules** (a
 - [ ] Code in a **private** Git repo, with no `.env` committed
 - [ ] MySQL service running; app uses its internal host
 - [ ] `APP_ENV=production`, `APP_DEBUG=false`, `APP_KEY` set, `APP_URL` uses `https://`
-- [ ] Volume mounted at `/var/www/html/storage/app`
+- [ ] Volume mounted at `/var/www/eia/storage/app`
 - [ ] Domain added with Let's Encrypt; `/up` returns OK over HTTPS
 - [ ] `php artisan db:seed --force` run **once**
 - [ ] Default super admin email and password changed
