@@ -17,6 +17,9 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // Dokploy's Traefik terminates HTTPS; trust it so URLs, cookies and redirects use https
+        $middleware->trustProxies(at: '*');
+
         $middleware->alias([
             'profile.complete' => EnsureProfileComplete::class,
         ]);
