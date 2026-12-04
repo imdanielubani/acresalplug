@@ -4,6 +4,8 @@ namespace App\Models;
 
 use App\Enums\ApplicationPhase;
 use App\Enums\ApplicationStatus;
+use App\Enums\ApplicationType;
+use App\Enums\ReviewType;
 use App\Enums\StateScope;
 use App\Models\Concerns\TracksUsers;
 use Illuminate\Database\Eloquent\Model;
@@ -22,6 +24,8 @@ class EiaApplication extends Model
     protected $fillable = [
         'reference_no',
         'user_id',
+        'application_type',
+        'review_type',
         'title',
         'project_name',
         'proponent_email',
@@ -49,6 +53,8 @@ class EiaApplication extends Model
     protected function casts(): array
     {
         return [
+            'application_type' => ApplicationType::class,
+            'review_type' => ReviewType::class,
             'state_scope' => StateScope::class,
             'current_phase' => ApplicationPhase::class,
             'status' => ApplicationStatus::class,
@@ -56,13 +62,21 @@ class EiaApplication extends Model
         ];
     }
 
-    // Owner (one user)
+    public function isAcresal(): bool
+    {
+        return $this->application_type === ApplicationType::Acresal;
+    }
+
+    public function isOthers(): bool
+    {
+        return ($this->application_type ?? ApplicationType::Others) === ApplicationType::Others;
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class, 'user_id');
     }
 
-    // Many categories, states and LGAs
     public function categories(): BelongsToMany
     {
         return $this->belongsToMany(
@@ -93,7 +107,6 @@ class EiaApplication extends Model
         );
     }
 
-    // Uploads and phases
     public function documents(): HasMany
     {
         return $this->hasMany(ApplicationDocument::class, 'eia_application_id');
@@ -114,7 +127,6 @@ class EiaApplication extends Model
         return $this->hasOne(FinalCertificate::class, 'eia_application_id');
     }
 
-    // Every accept/decline decision across all phases
     public function reviews(): HasMany
     {
         return $this->hasMany(Review::class, 'eia_application_id');

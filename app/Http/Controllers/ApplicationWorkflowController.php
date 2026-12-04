@@ -18,14 +18,6 @@ use Illuminate\Validation\Rule;
 
 class ApplicationWorkflowController extends Controller
 {
-    private const PHASES = [
-        ApplicationPhase::Application,
-        ApplicationPhase::Disclosure,
-        ApplicationPhase::TechnicalReview,
-        ApplicationPhase::Certificate,
-    ];
-
-    /** Application page, for the owner and for Admin / Super Admin. */
     public function show(Request $request, EiaApplication $application)
     {
         $user = $request->user();
@@ -45,46 +37,68 @@ class ApplicationWorkflowController extends Controller
 
         $phase = $application->current_phase;
         $status = $application->status;
+        $isAcresal = $application->isAcresal();
+        $phaseList = ApplicationPhase::sequence($application->application_type);
 
-        // Progress through the four phases
-        $currentIndex = array_search($phase, self::PHASES, true);
-        $currentIndex = $currentIndex === false ? count(self::PHASES) : $currentIndex;
+        $currentIndex = array_search($phase, $phaseList, true);
+        if ($currentIndex === false) {
+            $currentIndex = ($phase === ApplicationPhase::Completed || $status === ApplicationStatus::Approved)
+                ? count($phaseList)
+                : 0;
+        }
 
-        $steps = collect(self::PHASES)->map(fn (ApplicationPhase $step, int $i) => [
-            'label' => $step->label(),
-            'state' => match (true) {
-                $i < $currentIndex => 'done',
-                $i === $currentIndex && $status === ApplicationStatus::Declined => 'declined',
-                $i === $currentIndex => 'current',
-                default => 'upcoming',
-            },
-            'note' => $i === $currentIndex ? $status->label() : null,
-        ]);
+        $steps = collect($phaseList)->map(function (ApplicationPhase $step, int $i) use ($phase, $status, $currentIndex, $isAcresal) {
+            $isCompleted = $i < $currentIndex
+                || ($phase === ApplicationPhase::Completed && $isAcresal)
+                || ($status === ApplicationStatus::Approved && $i < count($phaseList));
+
+            return [
+                'label' => $step->label(),
+                'state' => match (true) {
+                    $isCompleted => 'done',
+                    $i === $currentIndex && $status === ApplicationStatus::Declined => 'declined',
+                    $i === $currentIndex => 'current',
+                    default => 'upcoming',
+                },
+                'note' => $i === $currentIndex ? $status->label() : null,
+            ];
+        });
 
         $latestDisclosure = $application->disclosures->first();
         $latestTechnicalReview = $application->technicalReviews->first();
 
-        // The submission an Admin is being asked to decide on
         $awaiting = match ($phase) {
             ApplicationPhase::Application => $application,
             ApplicationPhase::Disclosure => $latestDisclosure && $latestDisclosure->hasEvidence()
                 ? $latestDisclosure
                 : null,
-            ApplicationPhase::TechnicalReview => $latestTechnicalReview && $latestTechnicalReview->hasApplicantSubmission()
+            ApplicationPhase::PreApprovalFac,
+            ApplicationPhase::FinalReport => $latestTechnicalReview && $latestTechnicalReview->hasApplicantSubmission()
                 ? $latestTechnicalReview
                 : null,
             default => null,
         };
 
         $pending = $status === ApplicationStatus::PendingReview;
-        $canSendDisclosureDocument = ! $user->isUser()
-            && $phase === ApplicationPhase::Disclosure
+        $isBackOffice = ! $user->isUser();
+        $isAdminReviewer = $isBackOffice && ! $user->isSuperAdmin();
+
+        // ACRESAL: regular admin uploads disclosure document; once completed/approved, no further upload needed.
+        $canSendDisclosureDocument = $isAdminReviewer
+            && $phase !== ApplicationPhase::Completed
+            && $status !== ApplicationStatus::Approved
+            && (
+                ($isAcresal && in_array($phase, [ApplicationPhase::Application, ApplicationPhase::Disclosure], true))
+                || (! $isAcresal && $phase === ApplicationPhase::Disclosure && $status === ApplicationStatus::AwaitingPreApproval)
+            );
+
+        $canSendPreApproval = $isAdminReviewer
+            && ! $isAcresal
+            && in_array($phase, [ApplicationPhase::PreApprovalFac, ApplicationPhase::FinalReport], true)
             && $status === ApplicationStatus::AwaitingPreApproval;
-        $canSendPreApproval = ! $user->isUser()
-            && $phase === ApplicationPhase::TechnicalReview
-            && $status === ApplicationStatus::AwaitingPreApproval;
-        $canReview = ! $user->isUser() && $pending && $awaiting !== null;
-        $canIssue = ! $user->isUser() && $pending && $phase === ApplicationPhase::Certificate;
+
+        $canReview = ! $isAcresal && $isAdminReviewer && $pending && $awaiting !== null;
+        $canIssue = ! $isAcresal && $isAdminReviewer && $pending && $phase === ApplicationPhase::Certificate;
 
         $canUpload = $user->isUser()
             && match ($phase) {
@@ -94,12 +108,14 @@ class ApplicationWorkflowController extends Controller
                         ApplicationStatus::Declined,
                         ApplicationStatus::PendingReview,
                     ], true),
-                ApplicationPhase::TechnicalReview => ($latestTechnicalReview?->hasPreApprovalDocument() ?? false)
+                ApplicationPhase::PreApprovalFac,
+                ApplicationPhase::FinalReport => ! $isAcresal
+                    && ($latestTechnicalReview?->hasPreApprovalDocument() ?? false)
                     && in_array($status, [ApplicationStatus::AwaitingUpload, ApplicationStatus::Declined], true),
                 default => false,
             };
 
-        $lastDecline = $status === ApplicationStatus::Declined
+        $lastDecline = (! $isAcresal && $status === ApplicationStatus::Declined)
             ? $application->reviews->firstWhere('decision', ReviewDecision::Declined)
             : null;
 
@@ -118,11 +134,28 @@ class ApplicationWorkflowController extends Controller
         ));
     }
 
-    /** Admin / Super Admin: upload and send the disclosure document to the applicant. */
+    /** Admin: upload and send the disclosure document to the applicant. */
     public function sendDisclosureDocument(Request $request, EiaApplication $application): RedirectResponse
     {
-        if ($application->current_phase !== ApplicationPhase::Disclosure
-            || $application->status !== ApplicationStatus::AwaitingPreApproval) {
+        if ($request->user()->isSuperAdmin()) {
+            return back()->with('error', 'Super Admin only monitors applications. Admin uploads the disclosure document.');
+        }
+
+        abort_unless($request->user()->isAdmin(), 403);
+
+        $isAcresal = $application->isAcresal();
+        $validPhase = $application->current_phase === ApplicationPhase::Disclosure
+            || ($isAcresal && $application->current_phase === ApplicationPhase::Application);
+
+        $validStatus = $isAcresal
+            ? in_array($application->status, [
+                ApplicationStatus::PendingReview,
+                ApplicationStatus::AwaitingPreApproval,
+                ApplicationStatus::AwaitingUpload,
+            ], true)
+            : $application->status === ApplicationStatus::AwaitingPreApproval;
+
+        if (! $validPhase || ! $validStatus) {
             return back()->with('error', 'This application is not waiting for a disclosure document.');
         }
 
@@ -155,6 +188,7 @@ class ApplicationWorkflowController extends Controller
             }
 
             $application->update([
+                'current_phase' => ApplicationPhase::Disclosure,
                 'status' => ApplicationStatus::AwaitingUpload,
             ]);
 
@@ -178,10 +212,17 @@ class ApplicationWorkflowController extends Controller
             ->with('status', 'Disclosure document sent. The applicant has been notified to upload evidence of disclosure.');
     }
 
-    /** Admin / Super Admin: upload and send the pre-approval document for Technical Review. */
+    /** Admin: upload and send the pre-approval document for non-ACRESAL applications. */
     public function sendPreApproval(Request $request, EiaApplication $application): RedirectResponse
     {
-        if ($application->current_phase !== ApplicationPhase::TechnicalReview
+        if ($request->user()->isSuperAdmin()) {
+            return back()->with('error', 'Super Admin cannot perform this action.');
+        }
+
+        abort_unless($request->user()->isAdmin(), 403);
+
+        if ($application->isAcresal()
+            || ! in_array($application->current_phase, [ApplicationPhase::PreApprovalFac, ApplicationPhase::FinalReport], true)
             || $application->status !== ApplicationStatus::AwaitingPreApproval) {
             return back()->with('error', 'This application is not waiting for a pre-approval document.');
         }
@@ -223,7 +264,7 @@ class ApplicationWorkflowController extends Controller
 
         $this->notifyApplicant(
             $application,
-            "The pre-approval document for Technical Review on \"{$application->title}\" has been sent. You can now upload your payment receipt and technical report.",
+            "The pre-approval document for \"{$application->title}\" has been sent. You can now upload your required documents.",
             null,
             null,
             [
@@ -235,16 +276,33 @@ class ApplicationWorkflowController extends Controller
 
         return redirect()
             ->route('applications.show', $application)
-            ->with('status', 'Pre-approval document sent. The applicant has been notified to upload their payment receipt and technical report.');
+            ->with('status', 'Pre-approval document sent. The applicant has been notified to upload their documents.');
     }
 
-    /** Admin / Super Admin: accept or decline the current phase. */
+    /** Admin only: accept or decline the current phase ("others" only; no accept/decline on ACRESAL). */
     public function decide(Request $request, EiaApplication $application): RedirectResponse
     {
+        if ($application->isAcresal()) {
+            return back()->with('error', 'ACRESAL applications do not use accept or decline decisions.');
+        }
+
+        if ($request->user()->isSuperAdmin()) {
+            return back()->with('error', 'Super Admin cannot accept or decline applications.');
+        }
+
+        abort_unless($request->user()->isAdmin(), 403);
+
         $phase = $application->current_phase;
 
+        $allowedPhases = [
+            ApplicationPhase::Application,
+            ApplicationPhase::Disclosure,
+            ApplicationPhase::PreApprovalFac,
+            ApplicationPhase::FinalReport,
+        ];
+
         if ($application->status !== ApplicationStatus::PendingReview
-            || ! in_array($phase, [ApplicationPhase::Application, ApplicationPhase::Disclosure, ApplicationPhase::TechnicalReview], true)) {
+            || ! in_array($phase, $allowedPhases, true)) {
             return back()->with('error', 'This application is not waiting for a decision.');
         }
 
@@ -259,7 +317,8 @@ class ApplicationWorkflowController extends Controller
         $reviewable = match ($phase) {
             ApplicationPhase::Application => $application,
             ApplicationPhase::Disclosure => $application->disclosures()->latest('id')->first(),
-            ApplicationPhase::TechnicalReview => $application->technicalReviews()->latest('id')->first(),
+            ApplicationPhase::PreApprovalFac,
+            ApplicationPhase::FinalReport => $application->technicalReviews()->latest('id')->first(),
             default => null,
         };
 
@@ -275,7 +334,7 @@ class ApplicationWorkflowController extends Controller
 
         $decision = ReviewDecision::from($data['decision']);
         $accepted = $decision === ReviewDecision::Accepted;
-        $next = $phase->next();
+        $next = $phase->next($application->application_type);
         $uploadedFile = $request->file('file');
         $path = $uploadedFile?->store("applications/{$application->id}/reviews", 'local');
 
@@ -298,8 +357,11 @@ class ApplicationWorkflowController extends Controller
 
             if ($accepted) {
                 $nextStatus = match ($next) {
-                    ApplicationPhase::Disclosure, ApplicationPhase::TechnicalReview => ApplicationStatus::AwaitingPreApproval,
+                    ApplicationPhase::Disclosure,
+                    ApplicationPhase::PreApprovalFac,
+                    ApplicationPhase::FinalReport => ApplicationStatus::AwaitingPreApproval,
                     ApplicationPhase::Certificate => ApplicationStatus::PendingReview,
+                    ApplicationPhase::Completed => ApplicationStatus::Approved,
                     default => ApplicationStatus::AwaitingUpload,
                 };
 
@@ -307,7 +369,7 @@ class ApplicationWorkflowController extends Controller
                     $application->disclosures()->create([
                         'status' => SubmissionStatus::Pending,
                     ]);
-                } elseif ($next === ApplicationPhase::TechnicalReview) {
+                } elseif (in_array($next, [ApplicationPhase::PreApprovalFac, ApplicationPhase::FinalReport], true)) {
                     $application->technicalReviews()->create([
                         'status' => SubmissionStatus::Pending,
                     ]);
@@ -329,8 +391,11 @@ class ApplicationWorkflowController extends Controller
         $message = $accepted
             ? "Your application \"{$application->title}\" passed the {$label} phase. ".match ($next) {
                 ApplicationPhase::Disclosure => 'Your disclosure document is being prepared so you can upload evidence of disclosure.',
-                ApplicationPhase::TechnicalReview => 'Your pre-approval document is being prepared before you upload your payment receipt and technical report.',
-                default => 'Your final certificate is now being prepared.',
+                ApplicationPhase::PreApprovalFac => 'Your Pre-Approval & FAC document is being prepared.',
+                ApplicationPhase::FinalReport => 'Your submission for Final Report is now being prepared.',
+                ApplicationPhase::Certificate => 'Your final certificate is now being prepared.',
+                ApplicationPhase::Completed => 'Your application is now completed.',
+                default => 'Your application has moved to the next phase.',
             }
             : "Your {$label} for \"{$application->title}\" was declined. Read the reviewer's comment and resubmit.";
 
@@ -349,7 +414,7 @@ class ApplicationWorkflowController extends Controller
             ->with('status', 'Decision saved. The applicant has been notified.');
     }
 
-    /** Applicant: upload evidence of disclosure OR (after pre-approval) payment receipt and technical report. */
+    /** Applicant: upload evidence of disclosure OR (after pre-approval) required phase documents. */
     public function submit(Request $request, EiaApplication $application): RedirectResponse
     {
         abort_unless($application->user_id === $request->user()->id, 403);
@@ -389,18 +454,29 @@ class ApplicationWorkflowController extends Controller
                 ];
             });
 
-            DB::transaction(function () use ($application, $disclosure, $storedItems) {
+            $isAcresal = $application->isAcresal();
+
+            DB::transaction(function () use ($application, $disclosure, $storedItems, $isAcresal) {
                 foreach ($storedItems as $item) {
                     $disclosure->evidences()->create([
                         'eia_application_id' => $application->id,
                         'file_path' => $item['path'],
                         'original_name' => $item['original_name'],
-                        'status' => SubmissionStatus::Pending,
+                        'status' => $isAcresal ? SubmissionStatus::Accepted : SubmissionStatus::Pending,
                     ]);
                 }
 
-                $disclosure->update(['status' => SubmissionStatus::Pending]);
-                $application->update(['status' => ApplicationStatus::PendingReview]);
+                if ($isAcresal) {
+                    // ACRESAL has no accept/decline step: uploading evidence completes Disclosure.
+                    $disclosure->update(['status' => SubmissionStatus::Accepted]);
+                    $application->update([
+                        'current_phase' => ApplicationPhase::Completed,
+                        'status' => ApplicationStatus::Approved,
+                    ]);
+                } else {
+                    $disclosure->update(['status' => SubmissionStatus::Pending]);
+                    $application->update(['status' => ApplicationStatus::PendingReview]);
+                }
             });
 
             $count = $storedItems->count();
@@ -408,15 +484,26 @@ class ApplicationWorkflowController extends Controller
 
             $this->notifyApplicant(
                 $application,
-                "We received {$count} evidence of disclosure {$noun} for \"{$application->title}\". A reviewer will look at them shortly."
+                $isAcresal
+                    ? "We received {$count} evidence of disclosure {$noun} for \"{$application->title}\". Your ACRESAL disclosure submission is now complete."
+                    : "We received {$count} evidence of disclosure {$noun} for \"{$application->title}\". A reviewer will look at them shortly."
             );
 
             return redirect()
                 ->route('applications.show', $application)
-                ->with('status', "Uploaded {$count} evidence of disclosure {$noun}. You can upload more at any time until your disclosure is accepted.");
+                ->with(
+                    'status',
+                    $isAcresal
+                        ? "Uploaded {$count} evidence of disclosure {$noun}. Your ACRESAL disclosure step is now completed."
+                        : "Uploaded {$count} evidence of disclosure {$noun}. You can upload more at any time until your disclosure is accepted."
+                );
         }
 
-        $allowed = $phase === ApplicationPhase::TechnicalReview
+        if ($application->isAcresal()) {
+            return back()->with('error', 'ACRESAL applications only support Disclosure and evidence of disclosure.');
+        }
+
+        $allowed = in_array($phase, [ApplicationPhase::PreApprovalFac, ApplicationPhase::FinalReport], true)
             && in_array($application->status, [ApplicationStatus::AwaitingUpload, ApplicationStatus::Declined], true);
 
         if (! $allowed) {
@@ -426,23 +513,24 @@ class ApplicationWorkflowController extends Controller
         $technicalReview = $application->technicalReviews()->latest('id')->first();
 
         if (! $technicalReview || ! $technicalReview->hasPreApprovalDocument()) {
-            return back()->with('error', 'Wait for the pre-approval document before uploading your payment receipt and technical report.');
+            return back()->with('error', 'Wait for the pre-approval document before uploading your files.');
         }
 
         $request->validate([
-            'payment_receipt' => ['required', 'file', 'mimes:pdf,png,jpg,jpeg', 'max:10240'],
+            'payment_receipt' => ['nullable', 'file', 'mimes:pdf,png,jpg,jpeg', 'max:10240'],
             'technical_report' => ['required', 'file', 'mimes:pdf,png,jpg,jpeg', 'max:10240'],
         ], [
-            'payment_receipt.required' => 'Upload your payment receipt (PDF, PNG, or JPG).',
             'payment_receipt.mimes' => 'The payment receipt must be a PDF, PNG, or JPG file.',
             'payment_receipt.max' => 'The payment receipt must be 10 MB or smaller.',
-            'technical_report.required' => 'Upload your technical report (PDF, PNG, or JPG).',
-            'technical_report.mimes' => 'The technical report must be a PDF, PNG, or JPG file.',
-            'technical_report.max' => 'The technical report must be 10 MB or smaller.',
+            'technical_report.required' => 'Upload your report or submission document (PDF, PNG, or JPG).',
+            'technical_report.mimes' => 'The report or submission document must be a PDF, PNG, or JPG file.',
+            'technical_report.max' => 'The report or submission document must be 10 MB or smaller.',
         ]);
 
-        $receiptPath = $request->file('payment_receipt')
-            ->store("applications/{$application->id}/technical_review/receipts", 'local');
+        $receiptPath = $request->hasFile('payment_receipt')
+            ? $request->file('payment_receipt')->store("applications/{$application->id}/technical_review/receipts", 'local')
+            : $technicalReview->payment_receipt;
+
         $reportPath = $request->file('technical_report')
             ->store("applications/{$application->id}/technical_review/reports", 'local');
 
@@ -458,17 +546,27 @@ class ApplicationWorkflowController extends Controller
 
         $this->notifyApplicant(
             $application,
-            "We received your payment receipt and technical report for Technical Review on \"{$application->title}\". A reviewer will look at them shortly."
+            "We received your submission for {$phase->label()} on \"{$application->title}\". A reviewer will look at it shortly."
         );
 
         return redirect()
             ->route('applications.show', $application)
-            ->with('status', 'Uploaded. Your payment receipt and technical report are now with the reviewing team.');
+            ->with('status', 'Uploaded. Your submission is now with the reviewing team.');
     }
 
-    /** Admin / Super Admin: upload the final certificate and close the application. */
+    /** Admin only: upload the final certificate and close the application. */
     public function issue(Request $request, EiaApplication $application): RedirectResponse
     {
+        if ($application->isAcresal()) {
+            return back()->with('error', 'ACRESAL applications do not issue a final certificate.');
+        }
+
+        if ($request->user()->isSuperAdmin()) {
+            return back()->with('error', 'Super Admin cannot issue final certificates.');
+        }
+
+        abort_unless($request->user()->isAdmin(), 403);
+
         if ($application->current_phase !== ApplicationPhase::Certificate
             || $application->status !== ApplicationStatus::PendingReview) {
             return back()->with('error', 'This application is not ready for a certificate.');
@@ -525,7 +623,6 @@ class ApplicationWorkflowController extends Controller
             ->with('status', 'Certificate issued. The applicant has been notified.');
     }
 
-    /** A mail or notification failure must never undo a saved decision. */
     private function notifyApplicant(
         EiaApplication $application,
         string $message,

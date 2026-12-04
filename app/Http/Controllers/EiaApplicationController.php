@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Enums\ApplicationPhase;
 use App\Enums\ApplicationStatus;
+use App\Enums\ApplicationType;
 use App\Enums\StateScope;
 use App\Models\ActivityLog;
 use App\Models\DocumentType;
@@ -82,6 +83,7 @@ class EiaApplicationController extends Controller
         $documentTypes = DocumentType::active()->get();
 
         $rules = [
+            'application_type' => ['required', Rule::enum(ApplicationType::class)],
             'title' => ['required', 'string', 'max:255'],
             'proponent_email' => ['required', 'email', 'max:255'],
             'proponent_phone' => ['required', 'string', 'max:40'],
@@ -97,12 +99,9 @@ class EiaApplicationController extends Controller
             'lga_ids' => ['required', 'array', 'min:1'],
             'lga_ids.*' => ['integer', 'exists:lgas,id'],
             'description' => ['required', 'string', 'max:5000'],
-            'raw_material_source' => ['required', 'string', 'max:1000'],
+            'raw_material_source' => ['nullable', 'string', 'max:1000'],
             'sector' => ['required', 'string', 'max:255'],
             'lifespan' => ['required', 'string', 'max:255'],
-            // 'applicant_name' => ['required', 'string', 'max:255'],
-            // 'applicant_phone' => ['required', 'string', 'max:40'],
-            // 'applicant_address' => ['required', 'string', 'max:1000'],
             'proponent_stamp' => ['required', 'image', 'mimes:png', 'max:2048'],
             'proponent_signature' => ['required', 'image', 'mimes:png', 'max:2048'],
         ];
@@ -126,7 +125,6 @@ class EiaApplicationController extends Controller
 
         $validated = $request->validate($rules, $messages, $attributes);
 
-        // Ensure every selected LGA belongs to one of the selected states
         $validLgaIds = Lga::whereIn('id', $validated['lga_ids'])
             ->whereIn('state_id', $validated['state_ids'])
             ->pluck('id')
@@ -138,7 +136,6 @@ class EiaApplicationController extends Controller
                 ->withErrors(['lga_ids' => 'Some selected local governments do not belong to the states you chose. Choose your local governments again.']);
         }
 
-        // Every file saved so far, so a failure can clean up after itself
         $storedFiles = [];
 
         try {
@@ -158,9 +155,21 @@ class EiaApplicationController extends Controller
 
                 $referenceNo = 'ACR-EIA-' . now()->format('Y') . '-' . strtoupper(Str::random(6));
 
+                $applicationType = ApplicationType::from($validated['application_type']);
+                $isAcresal = $applicationType->isAcresal();
+                $rawMaterialSource = $isAcresal
+                    ? null
+                    : ($validated['raw_material_source'] ?? null);
+
+                // For ACRESAL, start directly in Disclosure waiting for admin to upload the disclosure document.
+                $initialPhase = $isAcresal ? ApplicationPhase::Disclosure : ApplicationPhase::Application;
+                $initialStatus = $isAcresal ? ApplicationStatus::AwaitingPreApproval : ApplicationStatus::PendingReview;
+
                 $app = EiaApplication::create([
                     'reference_no' => $referenceNo,
                     'user_id' => $user->id,
+                    'application_type' => $applicationType,
+                    'review_type' => null,
                     'title' => $validated['title'],
                     'proponent_email' => $validated['proponent_email'],
                     'proponent_phone' => $validated['proponent_phone'],
@@ -170,7 +179,7 @@ class EiaApplicationController extends Controller
                     'project_address' => $validated['project_address'],
                     'state_scope' => $validated['state_scope'],
                     'description' => $validated['description'],
-                    'raw_material_source' => $validated['raw_material_source'],
+                    'raw_material_source' => $rawMaterialSource,
                     'sector' => $validated['sector'],
                     'lifespan' => $validated['lifespan'],
                     'applicant_name' => $profile->applicant_name,
@@ -178,10 +187,16 @@ class EiaApplicationController extends Controller
                     'applicant_address' => $profile->applicant_address,
                     'proponent_stamp_path' => $stampPath,
                     'proponent_signature_path' => $signaturePath,
-                    'current_phase' => ApplicationPhase::Application,
-                    'status' => ApplicationStatus::PendingReview,
+                    'current_phase' => $initialPhase,
+                    'status' => $initialStatus,
                     'submitted_at' => now(),
                 ]);
+
+                if ($isAcresal) {
+                    $app->disclosures()->create([
+                        'status' => \App\Enums\SubmissionStatus::Pending,
+                    ]);
+                }
 
                 $app->categories()->sync($validated['category_ids']);
                 $app->states()->sync($validated['state_ids']);
@@ -208,8 +223,9 @@ class EiaApplicationController extends Controller
                     'description' => "Submitted EIA application {$app->reference_no} ({$app->title}).",
                     'properties' => [
                         'reference_no' => $app->reference_no,
-                        'phase' => ApplicationPhase::Application->value,
-                        'status' => ApplicationStatus::PendingReview->value,
+                        'application_type' => $app->application_type?->value,
+                        'phase' => $initialPhase->value,
+                        'status' => $initialStatus->value,
                     ],
                     'ip_address' => $request->ip(),
                     'created_at' => now(),
@@ -231,19 +247,21 @@ class EiaApplicationController extends Controller
 
         $notifier->notifyApplicant(
             application: $application,
-            message: "Your EIA application ({$application->reference_no}) has been submitted and is awaiting initial review.",
+            message: $application->isAcresal()
+                ? "Your ACRESAL application ({$application->reference_no}) has been submitted. Awaiting admin disclosure document."
+                : "Your EIA application ({$application->reference_no}) has been submitted and is awaiting initial review.",
         );
 
         $notifier->notifyAdmins(
             application: $application,
-            message: "{$user->name} submitted a new EIA application ({$application->reference_no} — {$application->title}) for review.",
+            message: "{$user->name} submitted a new EIA application ({$application->reference_no} — {$application->title}).",
             actionRequired: true,
             actorId: $user->id,
         );
 
         return redirect()
             ->route('applications.show', $application)
-            ->with('status', "Application {$application->reference_no} submitted for review.");
+            ->with('status', "Application {$application->reference_no} submitted.");
     }
 
     public function show(Request $request, EiaApplication $application)
@@ -264,10 +282,8 @@ class EiaApplicationController extends Controller
         return view('applications.show', compact('application'));
     }
 
-    /** Turns a database failure into a sentence the applicant can act on. */
     private function describeDatabaseError(QueryException $e): string
     {
-        // SQLSTATE 22001: a value is longer than its column allows
         if ($e->getCode() === '22001' || str_contains($e->getMessage(), 'Data too long')) {
             if (preg_match("/column '([^']+)'/", $e->getMessage(), $match)) {
                 $label = $this->attributes()[$match[1]] ?? 'the '.str_replace('_', ' ', $match[1]).' field';
@@ -284,6 +300,7 @@ class EiaApplicationController extends Controller
     private function messages(): array
     {
         return [
+            'application_type.required' => 'Choose whether this application is for ACRESAL or Others.',
             'required' => 'Please fill in :attribute.',
             'max' => ':Attribute is too long. Use :max characters or fewer.',
             'email' => 'Enter a valid email address for :attribute.',
@@ -313,6 +330,7 @@ class EiaApplicationController extends Controller
     private function attributes(): array
     {
         return [
+            'application_type' => 'the application type',
             'title' => 'the project title',
             'project_name' => 'the project name',
             'proponent_email' => 'the proponent email',

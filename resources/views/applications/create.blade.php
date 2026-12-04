@@ -1,3 +1,4 @@
+@use('App\Enums\ApplicationType')
 @use('App\Enums\StateScope')
 @extends('layouts.app')
 
@@ -35,8 +36,8 @@
             'fields' => [
                 ['name' => 'sector', 'label' => 'Sector or sub-sector', 'maxlength' => 255],
                 ['name' => 'lifespan', 'label' => 'Expected lifespan', 'maxlength' => 255, 'placeholder' => '25 years'],
-                ['name' => 'raw_material_source', 'label' => 'Source of raw materials', 'maxlength' => 1000, 'hint' => 'For example local, imported or both.', 'full' => true],
-                ['name' => 'description', 'label' => 'Brief project description', 'type' => 'textarea', 'rows' => 4, 'maxlength' => 5000,'full' => true],
+                ['name' => 'raw_material_source', 'label' => 'Source of raw materials (optional)', 'maxlength' => 1000, 'hint' => 'For example local, imported or both.', 'full' => true, 'required' => false, 'wrap_attr' => 'data-raw-material-wrap'],
+                ['name' => 'description', 'label' => 'Brief project description', 'type' => 'textarea', 'rows' => 4, 'maxlength' => 5000, 'full' => true],
                 ['heading' => 'EIA consultant', 'subhint' => 'Sourced from your applicant profile.'],
                 ['name' => 'applicant_name', 'label' => 'applicant name', 'maxlength' => 255, 'default' => $profile?->applicant_name, 'readonly' => true],
                 ['name' => 'applicant_phone', 'label' => 'applicant phone', 'type' => 'tel', 'maxlength' => 40, 'default' => $profile?->applicant_phone, 'readonly' => true],
@@ -106,9 +107,36 @@
                     </header>
 
                     <div class="mt-6">
+                        @if ($loop->first)
+                            <div class="mb-6">
+                                <fieldset>
+                                    <legend class="mb-2 text-sm font-medium text-slate-700">Application type</legend>
+                                    <div class="grid grid-cols-2 gap-2 rounded-2xl bg-slate-100 p-1 sm:max-w-md">
+                                        @foreach (ApplicationType::cases() as $appType)
+                                            <label class="cursor-pointer">
+                                                <input
+                                                    type="radio"
+                                                    name="application_type"
+                                                    value="{{ $appType->value }}"
+                                                    @checked(old('application_type', ApplicationType::Others->value) === $appType->value)
+                                                    required
+                                                    class="peer sr-only"
+                                                >
+                                                <span class="block rounded-xl px-4 py-2.5 text-center text-sm font-medium text-slate-600 transition peer-checked:bg-white peer-checked:text-brand-700 peer-checked:shadow-sm peer-focus-visible:ring-2 peer-focus-visible:ring-brand-500">
+                                                    {{ $appType->label() }}
+                                                </span>
+                                            </label>
+                                        @endforeach
+                                    </div>
+                                    @error('application_type')
+                                        <p class="mt-1.5 text-xs font-medium text-red-600">{{ $message }}</p>
+                                    @enderror
+                                </fieldset>
+                            </div>
+                        @endif
+
                         @switch($section['type'])
 
-                            {{-- Plain fields --}}
                             @case('fields')
                                 <div class="grid gap-x-5 gap-y-5 sm:grid-cols-2">
                                     @foreach ($section['fields'] as $f)
@@ -132,7 +160,7 @@
                                                 : old($f['name'], $f['default'] ?? null);
                                         @endphp
 
-                                        <div class="{{ ($f['full'] ?? false) ? 'sm:col-span-2' : '' }}">
+                                        <div @if(!empty($f['wrap_attr'])) {{ $f['wrap_attr'] }} @endif class="{{ ($f['full'] ?? false) ? 'sm:col-span-2' : '' }}">
                                             <label for="{{ $f['name'] }}" class="mb-1.5 block text-sm font-medium text-slate-700">{{ $f['label'] }}</label>
 
                                             @if (($f['type'] ?? 'text') === 'textarea')
@@ -162,7 +190,6 @@
                                 </div>
                                 @break
 
-                            {{-- Categories, scope, states, LGAs --}}
                             @case('location')
                                 <div class="space-y-7">
                                     <div>
@@ -202,7 +229,6 @@
                                     </fieldset>
 
                                     <div class="grid gap-6 lg:grid-cols-2">
-                                        {{-- States --}}
                                         <div class="min-w-0">
                                             <div class="mb-2 flex items-baseline justify-between gap-3">
                                                 <span class="text-sm font-medium text-slate-700">States</span>
@@ -225,7 +251,6 @@
                                             @enderror
                                         </div>
 
-                                        {{-- LGAs --}}
                                         <div class="min-w-0">
                                             <div class="mb-2 flex items-baseline justify-between gap-3">
                                                 <span class="text-sm font-medium text-slate-700">Local government areas</span>
@@ -242,7 +267,6 @@
                                 </div>
                                 @break
 
-                            {{-- Uploads --}}
                             @case('files')
                                 <div class="grid gap-x-5 gap-y-4 sm:grid-cols-2">
                                     @foreach ($uploads as $up)
@@ -290,7 +314,6 @@
             @endforeach
         </div>
 
-        {{-- Progress and actions --}}
         <aside class="sticky bottom-3 z-20 xl:bottom-auto xl:top-8 xl:self-start">
             <div class="rounded-3xl bg-white p-4 shadow-lg shadow-slate-900/10 ring-1 ring-slate-100 sm:p-5 xl:shadow-sm xl:ring-0">
                 <div class="flex items-center justify-between gap-3">
@@ -328,6 +351,10 @@
     const allLgas = @json($lgas);
     const selectedLgas = new Set((@json(old('lga_ids', []))).map(Number));
 
+    const appTypeInputs = [...form.querySelectorAll('input[name="application_type"]')];
+    const rawMaterialWrap = form.querySelector('[data-raw-material-wrap]');
+    const rawMaterialInput = document.getElementById('raw_material_source');
+
     const stateBoxes = [...form.querySelectorAll('input[name="state_ids[]"]')];
     const stateRows = [...form.querySelectorAll('[data-state-row]')];
     const stateSearch = document.getElementById('state-search');
@@ -342,7 +369,29 @@
     const formatSize = (bytes) => (bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB');
     const show = (el, visible) => { el.style.display = visible ? '' : 'none'; };
 
-    /* ---------- States ---------- */
+    function syncApplicationType() {
+        const selectedType = form.querySelector('input[name="application_type"]:checked')?.value || 'others';
+        const isAcresal = selectedType === 'acresal';
+
+        if (rawMaterialWrap) {
+            rawMaterialWrap.hidden = isAcresal;
+        }
+
+        if (rawMaterialInput) {
+            rawMaterialInput.required = false;
+            if (isAcresal) {
+                rawMaterialInput.value = '';
+            }
+        }
+    }
+
+    appTypeInputs.forEach((radio) => {
+        radio.addEventListener('change', () => {
+            syncApplicationType();
+            update();
+        });
+    });
+
     const isSingle = () => form.querySelector('input[name="state_scope"]:checked')?.value === 'one_state';
     const checkedStates = () => stateBoxes.filter((b) => b.checked);
 
@@ -387,7 +436,6 @@
         stateNoMatch.hidden = any;
     });
 
-    /* ---------- LGAs ---------- */
     function updateLgaCount() {
         lgaCount.textContent = `${selectedLgas.size} selected`;
     }
@@ -405,7 +453,6 @@
     function renderLgas() {
         const ids = checkedStates().map((b) => Number(b.value));
 
-        // Drop LGAs belonging to states that are no longer selected
         const valid = new Set(allLgas.filter((l) => ids.includes(Number(l.state_id))).map((l) => Number(l.id)));
         [...selectedLgas].forEach((id) => { if (!valid.has(id)) selectedLgas.delete(id); });
 
@@ -450,7 +497,7 @@
         const stateId = on ? btn.dataset.all : btn.dataset.none;
 
         lgaList.querySelectorAll(`input[data-state="${stateId}"]`).forEach((box) => {
-            if (box.closest('[data-lga-row]').style.display === 'none') return; // respect the search filter
+            if (box.closest('[data-lga-row]').style.display === 'none') return;
             box.checked = on;
             if (on) selectedLgas.add(Number(box.value));
             else selectedLgas.delete(Number(box.value));
@@ -462,12 +509,10 @@
 
     lgaSearch.addEventListener('input', filterLgas);
 
-    // Pressing Enter in a search box should not submit the form
     [stateSearch, lgaSearch].forEach((input) => {
         input.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
     });
 
-    /* ---------- Upload tiles ---------- */
     document.querySelectorAll('[data-tile]').forEach((tile) => {
         const input = tile.querySelector('input[type="file"]');
         const meta = tile.querySelector('[data-meta]');
@@ -511,7 +556,6 @@
         ['dragleave', 'drop'].forEach((ev) => tile.addEventListener(ev, () => { tile.dataset.drag = 'false'; }));
     });
 
-    /* ---------- Progress ---------- */
     const sections = [...form.querySelectorAll('[data-section]')];
     const steps = [...form.querySelectorAll('[data-step]')];
     const bar = document.getElementById('progress-bar');
@@ -521,7 +565,7 @@
 
     function sectionDone(section) {
         const fields = [...section.querySelectorAll('input[required]:not([readonly]), textarea[required]:not([readonly])')]
-            .filter((el) => el.type !== 'checkbox' && el.type !== 'radio');
+            .filter((el) => el.type !== 'checkbox' && el.type !== 'radio' && !el.closest('[hidden]'));
         const fieldsOk = fields.every((el) => (el.type === 'file' ? el.files.length > 0 : el.value.trim() !== ''));
         const groupsOk = [...section.querySelectorAll('[data-group]')].every(groupFilled);
         return fieldsOk && groupsOk;
@@ -555,8 +599,6 @@
     form.addEventListener('input', update);
     form.addEventListener('change', update);
 
-    // trucated word preventer
-    /* ---------- Description length & paste-truncation guard ---------- */
     const descriptionField = document.getElementById('description');
     const descriptionError = form.querySelector('[data-field-error="description"]');
     const MAX_DESC_CHARS = 5000;
@@ -590,7 +632,6 @@
     }
 
     if (descriptionField) {
-        // Detect if pasted content exceeds maxlength and would be truncated by the browser
         descriptionField.addEventListener('paste', (e) => {
             const pasted = (e.clipboardData || window.clipboardData)?.getData('text') || '';
             const selectionLen = descriptionField.selectionEnd - descriptionField.selectionStart;
@@ -598,7 +639,6 @@
 
             if (projectedLen > MAX_DESC_CHARS) {
                 const overflow = projectedLen - MAX_DESC_CHARS;
-                // Let the browser insert up to maxlength, then immediately warn the user
                 setTimeout(() => {
                     checkDescription(
                         `Your pasted text was truncated by ${overflow.toLocaleString()} character${overflow === 1 ? '' : 's'} to fit the ${MAX_DESC_CHARS.toLocaleString()}-character limit. Review the text before submitting.`
@@ -620,7 +660,6 @@
             return;
         }
 
-
         const missing = [...form.querySelectorAll('[data-group]')].find((g) => !groupFilled(g));
         if (missing) {
             e.preventDefault();
@@ -633,6 +672,7 @@
         setTimeout(() => { btn.disabled = true; btn.textContent = 'Submitting...'; }, 0);
     });
 
+    syncApplicationType();
     syncStates();
     update();
 })();

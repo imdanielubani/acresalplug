@@ -17,7 +17,7 @@ Route::middleware('auth')->prefix('admin')->group(function () {
         Route::get('/dashboard', [DashboardController::class, 'admin'])->name('admin.dashboard');
         Route::get('/applications', [EiaApplicationController::class, 'index'])->name('admin.applications.index');
 
-        // Send pre-approval document for technical review, accept/decline phases, and issue certificate
+        // Send disclosure / pre-approval documents, accept/decline phases, and issue certificate
         Route::post('/applications/{application}/disclosure-document', [ApplicationWorkflowController::class, 'sendDisclosureDocument'])->name('applications.disclosure-document');
         Route::post('/applications/{application}/pre-approval', [ApplicationWorkflowController::class, 'sendPreApproval'])->name('applications.pre-approval');
         Route::post('/applications/{application}/decision', [ApplicationWorkflowController::class, 'decide'])->name('applications.decide');
@@ -26,6 +26,7 @@ Route::middleware('auth')->prefix('admin')->group(function () {
 
     // Super Admin only
     Route::middleware(EnsureRole::class.':super_admin')->group(function () {
+        Route::post('/applications/{application}/review-type', [ApplicationWorkflowController::class, 'assignReviewType'])->name('admin.applications.review-type');
         Route::resource('categories', EiaCategoryController::class);
         Route::resource('users', UserController::class);
 

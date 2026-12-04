@@ -44,7 +44,7 @@ class DashboardController extends Controller
                 [
                     'label' => 'Total applications',
                     'value' => EiaApplication::count(),
-                    'hint' => 'Everything submitted across Acresal.',
+                    'hint' => 'Monitor submissions and assign review types across applications.',
                     'cta' => 'Manage categories',
                     'href' => route('categories.index'),
                 ],
@@ -87,11 +87,12 @@ class DashboardController extends Controller
             ],
         };
 
-        // Count of applications sitting in each phase
+        // Count of applications sitting in each active phase
         $pipeline = collect([
             ApplicationPhase::Application,
             ApplicationPhase::Disclosure,
-            ApplicationPhase::TechnicalReview,
+            ApplicationPhase::PreApprovalFac,
+            ApplicationPhase::FinalReport,
             ApplicationPhase::Certificate,
         ])->map(fn (ApplicationPhase $phase) => [
             'label' => $phase->label(),

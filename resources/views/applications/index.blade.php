@@ -27,8 +27,8 @@
             </h2>
             <p class="mt-1 text-xs text-slate-500">
                 {{ $isBackOffice
-                    ? 'Review all project submissions across application, disclosure, technical review, and certification.'
-                    : 'Track each project across application, disclosure, technical review, and certification.' }}
+                    ? 'Review all project submissions across application, disclosure, pre-approval & FAC, final report, and certification.'
+                    : 'Track each project across its required approval phases.' }}
             </p>
         </div>
 
@@ -37,7 +37,6 @@
         @endunless
     </div>
 
-    {{-- Search & Status Filter --}}
     <form method="GET" action="{{ $indexRoute }}" class="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center">
         <div class="relative flex-1">
             <input
@@ -89,6 +88,9 @@
                     </a>
                     <p class="mt-0.5 truncate text-xs text-slate-500">
                         <span class="font-medium text-slate-600">{{ $app->reference_no }}</span>
+                        @if ($app->application_type)
+                            · <span class="font-medium text-brand-700">{{ $app->application_type->label() }}</span>
+                        @endif
                         @if ($app->states->isNotEmpty())
                             · {{ $app->states->pluck('name')->join(', ') }}
                         @endif
@@ -128,7 +130,7 @@
                 <p class="mt-1 text-xs text-slate-500">
                     {{ $isBackOffice
                         ? 'Applications submitted by proponents will appear here.'
-                        : 'Start a new EIA registration to begin the four-phase approval process.' }}
+                        : 'Start a new EIA registration to begin the approval process.' }}
                 </p>
                 @unless ($isBackOffice)
                     <a href="{{ route('applications.create') }}" class="btn mt-5 inline-flex rounded-xl">New application</a>
