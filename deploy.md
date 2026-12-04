@@ -20,7 +20,7 @@ Things the app depends on at runtime:
 
 - **A database**: MySQL 8 or PostgreSQL. Sessions, cache, queue jobs and notifications are all stored in the database.
 - **Persistent file storage**: uploaded documents, stamps, signatures, certificates and receipts are saved to `storage/app/private` on the `local` disk. **This folder must be on a volume, or every upload is lost on the next deploy.**
-- **SMTP mail**: notifications (`ApplicationStatusUpdated`, `AdminApplicationActivity`) send mail **synchronously**. Without working SMTP settings, the actions that trigger them will fail.
+- **SMTP mail**: notifications (`ApplicationStatusUpdated`, `AdminApplicationActivity`) send mail **synchronously**. `WorkflowNotifier` catches send failures and logs a warning, so actions still succeed, but without working SMTP no emails go out and a slow mail server slows down those requests.
 - **No scheduler** is needed, because `routes/console.php` has no scheduled tasks. A queue worker is optional (see step 9).
 
 ---
@@ -117,11 +117,12 @@ In Dokploy, go to **Settings → Git → GitHub** and connect your GitHub accoun
 
 ## 7. Environment variables
 
-Generate an app key on your machine. Run this in the project folder:
+Generate an app key. Either command works (the second one needs no PHP, so you can run it on the VPS):
 
 ```bash
 php artisan key:generate --show
-# outputs: base64:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx=
+# or
+echo "base64:$(openssl rand -base64 32)"
 ```
 
 Paste the following into the application's **Environment** tab, filling in your own values:
@@ -286,7 +287,7 @@ docker run --rm -v eia-storage:/data -v /root/backups:/backup alpine \
 | **"419 Page Expired" on login** | `SESSION_SECURE_COOKIE=true` while you browse over plain http. Use the https domain. |
 | **Uploads disappear after deploy** | The volume isn't mounted at `/var/www/eia/storage/app` (step 8). |
 | **`Permission denied` writing to storage** | You're using a bind mount owned by root. Run `chown -R 33:33` on the host path, or switch to a named volume. |
-| **Errors when an application changes status** | SMTP is misconfigured. Mail is sent inline. Check the `MAIL_*` variables and the Logs tab. |
+| **No emails arriving** | SMTP is misconfigured. Failures are logged as `Failed to notify ...` warnings. Check the `MAIL_*` variables and the Logs tab. |
 | **"Uploaded files exceed the maximum allowed size"** | The request is over the PHP limits. Raise `PHP_UPLOAD_MAX_FILE_SIZE` and `PHP_POST_MAX_SIZE`. You can set them as env vars in Dokploy, which override the Dockerfile defaults. |
 | **Env change not taking effect** | Config is cached at startup. **Redeploy** or **Restart** the app. |
 | **Build killed / exit code 137** | The VPS ran out of RAM during the build. Add swap (step 1) or upgrade the VPS. |
