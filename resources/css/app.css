@@ -1,0 +1,58 @@
+@import 'tailwindcss';
+
+@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
+@source '../../storage/framework/views/*.php';
+@source '../**/*.blade.php';
+@source '../**/*.js';
+
+@theme {
+    --font-sans: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+
+    /* Nigerian green. brand-600 is the flag green. */
+    --color-brand-50: #eefaf3;
+    --color-brand-100: #d3f0e0;
+    --color-brand-200: #a8e0c3;
+    --color-brand-300: #6fc99f;
+    --color-brand-400: #34ae79;
+    --color-brand-500: #0f9460;
+    --color-brand-600: #008751;
+    --color-brand-700: #006e42;
+    --color-brand-800: #055736;
+    --color-brand-900: #07472d;
+
+    /* Gold from the coat of arms ribbon, red from the eagle */
+    --color-gold-400: #e8b84a;
+    --color-gold-500: #d9a21b;
+    --color-crest-500: #c0272d;
+}
+
+@layer base {
+    body {
+        @apply bg-[#e8eeea] text-slate-800 antialiased;
+    }
+
+    a:focus-visible,
+    button:focus-visible,
+    input:focus-visible {
+        outline: 2px solid var(--color-brand-500);
+        outline-offset: 2px;
+    }
+}
+
+@layer components {
+    .card {
+        @apply rounded-3xl bg-white p-5 shadow-sm sm:p-6;
+    }
+
+    .field {
+        @apply w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-brand-500 focus:bg-white focus:ring-4 focus:ring-brand-500/15;
+    }
+
+    .btn {
+        @apply inline-flex items-center justify-center gap-2 rounded-full bg-brand-600 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-brand-600/25 transition hover:bg-brand-700 active:scale-[.98];
+    }
+
+    .badge {
+        @apply inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold;
+    }
+}
